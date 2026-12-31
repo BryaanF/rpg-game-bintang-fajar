@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#071b1c">
+  <meta name="description" content="Bintang Fajar — RPG petualangan mini tentang seorang penjaga lentera yang menyalakan kembali cahaya Lembah Fajar.">
+  <title>Bintang Fajar — Petualangan di Lembah Cahaya</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230d2b2b'/%3E%3Cpath d='M32 8l6.2 16.2L55 30l-16.8 5.8L32 52l-6.2-16.2L9 30l16.8-5.8z' fill='%23f7c65a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Ikon SVG bawaan agar game tetap berjalan tanpa koneksi internet -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.6l2.5 6.2 6.7.5-5.1 4.4 1.6 6.6L12 16.8l-5.7 3.5 1.6-6.6-5.1-4.4 6.7-.5z" fill="currentColor"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l11 6.5-11 6.5z" fill="currentColor"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5c2.8-.8 5.5-.4 8 1.2 2.5-1.6 5.2-2 8-1.2v12c-2.8-.8-5.5-.4-8 1.2-2.5-1.6-5.2-2-8-1.2zM12 6.7v12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.3L12 5.6v12.8l-4.7-3.9H4zM15.5 9a4.4 4.4 0 010 6M18.2 6.4a8 8 0 010 11.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.3L12 5.6v12.8l-4.7-3.9H4zM16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5.5 8.5h13l1.4 11h-15.8zM9 8.5V7a3 3 0 016 0v1.5M9.5 12.5h5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M7 4.5h11v13.2a2 2 0 01-2 2H6.8a2 2 0 01-2-2V17h2.2M7 4.5a2 2 0 00-2 2V17M10 8.5h5M10 12h5M10 15.5h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.2l1.4 3.1 3.4.4-2.5 2.3.7 3.4-3-1.7-3 1.7.7-3.4-2.5-2.3 3.4-.4z" fill="currentColor"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-sword" viewBox="0 0 24 24"><path d="M20 4l-1.2 9.4-5.2 1.4-1.8-1.8 1.4-5.2zM12 13l-7 7M7 10l7 7M4.5 17.5l2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2.8l2.1 6.4 6.6.4-5.2 4 1.8 6.4-5.3-3.7-5.3 3.7L8.5 13.6 3.3 9.6l6.6-.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M18.4 3.3l.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z" fill="currentColor"/></symbol>
+    <symbol id="i-potion" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5L6 14.2A4.5 4.5 0 0010 21h4a4.5 4.5 0 004-6.8l-4.5-5.7v-5M8.3 14.5h7.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 15.5c2.2 1.5 5 1.4 7.4-.2l1.8 2.3A3 3 0 0113.6 21h-3.2A3 3 0 017 19a3 3 0 010-3.5z" fill="currentColor" opacity=".35"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.2-4.2-7.2-9.5A4.1 4.1 0 0112 7.8a4.1 4.1 0 017.2 2.7C19.2 15.8 12 20 12 20z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 2.7v5.5c0 4.3-2.8 7.5-7 9.8-4.2-2.3-7-5.5-7-9.8V5.7z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M8.5 11.7l2.5 2.5 4.5-4.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-wind" viewBox="0 0 24 24"><path d="M3.5 9h10.2a2.6 2.6 0 10-2.5-3.2M3.5 13h15a2.5 2.5 0 11-2.4 3.1M5.5 17h5.2a2.3 2.3 0 11-2.2 2.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M11 11l8.5 8.5M16 16l2-2M13.5 13.5l2-2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+    <symbol id="i-flower" viewBox="0 0 24 24"><path d="M12 11.5c-1.8-3.8-5.8-3.8-5.8-.9 0 2.6 3.2 3.4 5.8 2.4M12 11.5c1.8-3.8 5.8-3.8 5.8-.9 0 2.6-3.2 3.4-5.8 2.4M12 11.5c-1.5-3.8-1.5-6.5 0-8.5 1.5 2 1.5 4.7 0 8.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 13v7M12 17.5c2.5-.2 3.8-1.4 4.5-3M12 19c-2.5-.2-3.8-1.4-4.5-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-stick" viewBox="0 0 24 24"><path d="M5 20L18.2 6.8M16.2 4.8l3 3M18.6 3.4l2 2M12.8 8.6l.9.9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 4l.7 1.7 1.8.3-1.4 1.2.4 1.8-1.5-1-1.6 1 .4-1.8L17 6l1.8-.3z" fill="currentColor"/></symbol>
+    <symbol id="i-armor" viewBox="0 0 24 24"><path d="M9 3.5L5 6l1 5 2.5-.9V20h7v-9.9L18 11l1-5-4-2.5-2 1h-2zM10 13h4M12 11v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4.5h11l3 3v12H5zM8 4.5v5h7v-5M8 19.5v-6h8v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11L12 3.8 20.5 11M5.8 9.5V20h12.4V9.5M9.8 20v-5.5h4.4V20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9 7V4.5h6V7M7 7l.8 12.5h8.4L17 7M10 10.8v5M14 10.8v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-tea" viewBox="0 0 24 24"><path d="M5 9.5h11v6.2a4 4 0 01-4 4H9a4 4 0 01-4-4zM16 11h1.8a2.5 2.5 0 010 5H16M8 6.5c0-1.2 1-1.5 1-2.7M12 6.5c0-1.2 1-1.5 1-2.7M4 21h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5.3l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M8 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <div class="page-glow" aria-hidden="true"></div>
+
+  <main class="game-shell" id="game-shell">
+    <!-- ============ LAYAR JUDUL ============ -->
+    <section id="title-screen" class="scene title-screen" aria-label="Layar judul Bintang Fajar">
+      <canvas id="title-canvas" width="1280" height="720" aria-hidden="true"></canvas>
+      <div class="title-scrim" aria-hidden="true"></div>
+      <div class="title-content">
+        <div class="title-eyebrow">
+          <span class="eyebrow-line"></span>
+          <svg class="icon icon-xs"><use href="#i-star"/></svg>
+          <span>RPG PETUALANGAN MINI</span>
+          <svg class="icon icon-xs"><use href="#i-star"/></svg>
+          <span class="eyebrow-line"></span>
+        </div>
+        <h1 class="game-logo" aria-label="Bintang Fajar">
+          <span class="logo-top">Bintang</span>
+          <span class="logo-bottom">Fajar</span>
+        </h1>
+        <p class="title-tagline">Cahaya kecil pun mampu menembus kabut paling gelap.</p>
+        <div class="title-actions">
+          <button class="btn btn-primary btn-title" id="btn-new" type="button">
+            <svg class="icon"><use href="#i-play"/></svg>
+            <span>Mulai Petualangan</span>
+          </button>
+          <button class="btn btn-glass btn-title hidden" id="btn-continue" type="button">
+            <svg class="icon"><use href="#i-scroll"/></svg>
+            <span class="btn-continue-copy"><span>Lanjutkan Perjalanan</span><small id="continue-meta">Lv. 1 • Desa Lembah Fajar</small></span>
+          </button>
+          <button class="btn btn-quiet" id="btn-help-title" type="button">
+            <svg class="icon"><use href="#i-book"/></svg>
+            <span>Cara Bermain</span>
+          </button>
+        </div>
+        <div class="title-features" aria-hidden="true">
+          <span>3 wilayah</span><i></i><span>Pertarungan giliran</span><i></i><span>Simpan otomatis</span>
+        </div>
+      </div>
+      <div class="title-foot">
+        <span>Sebuah cerita orisinal dari Lembah Fajar</span>
+        <span class="title-foot-right"><span class="key-dot">WASD</span> bergerak <span class="key-dot">E</span> berinteraksi</span>
+      </div>
+    </section>
+
+    <!-- ============ INTRO ============ -->
+    <section id="intro-screen" class="overlay intro-overlay hidden" aria-label="Pembuka cerita">
+      <div class="intro-stars" aria-hidden="true"></div>
+      <div class="intro-card">
+        <div class="intro-top">
+          <span class="chapter-chip" id="intro-chapter">BAB 1 DARI 3</span>
+          <button class="btn btn-quiet btn-small" id="intro-skip" type="button">Lewati <svg class="icon icon-xs"><use href="#i-arrow"/></svg></button>
+        </div>
+        <div class="intro-visual" aria-hidden="true">
+          <span class="intro-numeral" id="intro-numeral">01</span>
+          <div class="intro-emblem" id="intro-emblem">
+            <svg class="icon"><use id="intro-emblem-use" href="#i-star"/></svg>
+          </div>
+        </div>
+        <div class="intro-copy">
+          <p class="intro-kicker" id="intro-kicker">LEMBAH FAJAR</p>
+          <h2 id="intro-title">Bintang yang Menjaga Malam</h2>
+          <p id="intro-text"></p>
+        </div>
+        <div class="intro-footer">
+          <div class="intro-dots" id="intro-dots" aria-hidden="true"></div>
+          <button class="btn btn-primary" id="intro-next" type="button">
+            <span id="intro-next-label">Lanjut</span>
+            <svg class="icon"><use href="#i-arrow"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ DUNIA ============ -->
+    <section id="world-screen" class="scene world-screen hidden" aria-label="Dunia petualangan">
+      <div class="world-view">
+        <canvas id="world-canvas" width="640" height="360" aria-label="Peta dunia Bintang Fajar">Perangkat ini belum mendukung Canvas HTML5.</canvas>
+      </div>
+      <div class="world-vignette" aria-hidden="true"></div>
+
+      <header class="hud">
+        <div class="status-card">
+          <div class="hud-avatar"><canvas id="hud-portrait" width="72" height="72" aria-hidden="true"></canvas></div>
+          <div class="hud-info">
+            <div class="hud-name-row"><span class="hud-name">Nara</span><span class="hud-lv" id="hud-lv">Lv. 1</span></div>
+            <div class="hud-bar hud-hp"><i id="hud-hp-fill"></i><span>HP</span><b id="hud-hp-text">64 / 64</b></div>
+            <div class="hud-bar hud-mp"><i id="hud-mp-fill"></i><span>MP</span><b id="hud-mp-text">26 / 26</b></div>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div class="gold-pill" title="Koin"><svg class="icon icon-xs"><use href="#i-coin"/></svg><span id="hud-gold">25</span></div>
+          <button class="icon-btn hud-icon" id="btn-sound" type="button" aria-label="Matikan musik" title="Musik"><svg class="icon"><use id="sound-icon-use" href="#i-volume"/></svg></button>
+          <button class="icon-btn hud-icon" id="btn-bag" type="button" aria-label="Buka tas" title="Tas (B)"><svg class="icon"><use href="#i-bag"/></svg></button>
+          <button class="btn btn-hud-menu" id="btn-menu" type="button" aria-label="Buka jurnal" title="Jurnal (Tab)">
+            <svg class="icon"><use href="#i-scroll"/></svg><span>Jurnal</span>
+          </button>
+        </div>
+
+        <div class="quest-card" id="quest-card">
+          <div class="quest-head">
+            <span class="quest-label"><svg class="icon icon-xs"><use href="#i-star"/></svg> Petualangan Utama</span>
+            <span class="quest-step" id="hud-quest-step">1 / 4</span>
+          </div>
+          <p class="quest-text" id="hud-quest-text">Temui Penatua Arsa di alun-alun desa.</p>
+          <div class="quest-location" id="hud-location"><span class="loc-dot"></span><span id="hud-location-text">Desa Lembah Fajar</span></div>
+        </div>
+      </header>
+
+      <div id="interact-prompt" class="interact-prompt hidden" aria-live="polite">
+        <span class="prompt-key"><kbd>E</kbd></span>
+        <span class="prompt-mobile-key">A</span>
+        <span id="prompt-text">Bicara</span>
+      </div>
+
+      <div class="desktop-hints" aria-hidden="true">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / panah <em>bergerak</em></span>
+        <span><kbd>E</kbd> / <kbd>Spasi</kbd> <em>interaksi</em></span>
+        <span><kbd>Tab</kbd> <em>jurnal</em></span>
+      </div>
+
+      <div class="touch-controls" id="touch-controls">
+        <div class="dpad" role="group" aria-label="Tombol arah">
+          <button class="dpad-btn dpad-up" data-dir="up" type="button" aria-label="Atas"><svg class="icon"><use href="#i-chevron"/></svg></button>
+          <button class="dpad-btn dpad-left" data-dir="left" type="button" aria-label="Kiri"><svg class="icon"><use href="#i-chevron"/></svg></button>
+          <div class="dpad-center" aria-hidden="true"></div>
+          <button class="dpad-btn dpad-right" data-dir="right" type="button" aria-label="Kanan"><svg class="icon"><use href="#i-chevron"/></svg></button>
+          <button class="dpad-btn dpad-down" data-dir="down" type="button" aria-label="Bawah"><svg class="icon"><use href="#i-chevron"/></svg></button>
+        </div>
+        <div class="touch-actions">
+          <button class="round-btn touch-bag" id="touch-bag" type="button" aria-label="Buka tas"><svg class="icon"><use href="#i-bag"/></svg></button>
+          <button class="round-btn touch-interact" id="touch-interact" type="button" aria-label="Interaksi">A</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ DIALOG ============ -->
+    <section id="dialogue-layer" class="dialogue-layer hidden" role="dialog" aria-modal="true" aria-label="Percakapan">
+      <div class="dialogue-wrap">
+        <div class="dialogue-box" id="dialogue-box" tabindex="0">
+          <div class="dialogue-portrait-wrap" id="dialogue-portrait-wrap">
+            <canvas id="dialogue-portrait" width="160" height="160" aria-hidden="true"></canvas>
+          </div>
+          <div class="dialogue-content">
+            <div class="dialogue-name-row">
+              <span class="dialogue-role" id="dialogue-role"></span>
+              <span class="dialogue-name" id="dialogue-name"></span>
+            </div>
+            <p class="dialogue-text" id="dialogue-text"></p>
+            <div class="dialogue-foot">
+              <span class="dialogue-hint">Klik / tekan Spasi untuk lanjut</span>
+              <span class="dialogue-arrow" id="dialogue-arrow" aria-hidden="true">▾</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PERTARUNGAN ============ -->
+    <section id="battle-overlay" class="overlay battle-overlay hidden" aria-label="Pertarungan">
+      <div class="battle-stage">
+        <canvas id="battle-canvas" width="640" height="360" aria-label="Arena pertarungan">Arena pertarungan membutuhkan Canvas HTML5.</canvas>
+      </div>
+      <div class="battle-shade" aria-hidden="true"></div>
+
+      <div class="battle-ui">
+        <div class="battle-topbar">
+          <div class="turn-badge" id="turn-badge"><i></i><span id="turn-text">Giliranmu</span></div>
+          <div class="enemy-plate" id="enemy-plate">
+            <div class="enemy-meta"><span id="enemy-tag">PENGHUNI HUTAN</span><span id="enemy-lv">Lv. 1</span></div>
+            <div class="enemy-name-row"><h2 id="enemy-name">Semak Cemberut</h2></div>
+            <div class="bar enemy-hp-bar"><span id="enemy-hp-fill"></span></div>
+            <div class="enemy-hp-row"><span id="enemy-hp-text">26 / 26 HP</span><span id="enemy-phase"></span></div>
+          </div>
+        </div>
+
+        <div class="battle-bottom">
+          <div class="battle-left">
+            <div class="hero-plate">
+              <div class="hero-meta"><span class="hero-tag">NARA</span><span id="battle-hero-lv">Lv. 1</span></div>
+              <div class="battle-bars">
+                <div class="slim-bar hp"><i id="battle-hp-fill"></i><span>HP</span><b id="battle-hp-text">64 / 64</b></div>
+                <div class="slim-bar mp"><i id="battle-mp-fill"></i><span>MP</span><b id="battle-mp-text">26 / 26</b></div>
+              </div>
+            </div>
+            <div class="battle-log" id="battle-log" aria-live="polite">
+              <svg class="icon icon-xs log-star"><use href="#i-star"/></svg>
+              <p id="battle-log-text">Kabut mulai terasa berat... Siapkan langkahmu!</p>
+            </div>
+          </div>
+          <div class="battle-command" id="battle-command" role="group" aria-label="Pilihan aksi">
+            <button class="command-btn cmd-attack" data-action="attack" type="button">
+              <span class="cmd-icon"><svg class="icon"><use href="#i-sword"/></svg></span>
+              <span class="cmd-copy"><strong>Serang</strong><small>Pukulan tongkat</small></span>
+            </button>
+            <button class="command-btn cmd-skill" data-action="sinar" type="button">
+              <span class="cmd-icon"><svg class="icon"><use href="#i-spark"/></svg></span>
+              <span class="cmd-copy"><strong>Sinar</strong><small><span id="sinar-cost">7</span> MP</small></span>
+            </button>
+            <button class="command-btn cmd-item" data-action="item" type="button">
+              <span class="cmd-icon"><svg class="icon"><use href="#i-potion"/></svg></span>
+              <span class="cmd-copy"><strong>Ramuan</strong><small id="ramuan-count">×3</small></span>
+            </button>
+            <button class="command-btn cmd-pray" data-action="doa" type="button">
+              <span class="cmd-icon"><svg class="icon"><use href="#i-heart"/></svg></span>
+              <span class="cmd-copy"><strong>Doa</strong><small><span id="doa-cost">7</span> MP</small></span>
+            </button>
+            <button class="command-btn cmd-guard" data-action="guard" type="button">
+              <span class="cmd-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
+              <span class="cmd-copy"><strong>Bertahan</strong><small>Redam + pulihkan MP</small></span>
+            </button>
+            <button class="command-btn cmd-flee" data-action="flee" type="button">
+              <span class="cmd-icon"><svg class="icon"><use href="#i-wind"/></svg></span>
+              <span class="cmd-copy"><strong>Kabur</strong><small>Peluang 70%</small></span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="battle-result hidden" id="battle-result" role="dialog" aria-modal="true" aria-labelledby="result-title">
+        <div class="result-card">
+          <div class="result-burst" aria-hidden="true"></div>
+          <span class="result-eyebrow" id="result-eyebrow">PERTARUNGAN SELESAI</span>
+          <h2 id="result-title">Kemenangan!</h2>
+          <p class="result-subtitle" id="result-subtitle">Kabut tersibak sedikit demi sedikit.</p>
+          <div class="result-rewards" id="result-rewards"></div>
+          <div class="result-levelups" id="result-levelups"></div>
+          <button class="btn btn-primary btn-wide" id="result-continue" type="button">
+            <span>Lanjutkan</span><svg class="icon"><use href="#i-arrow"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ JURNAL ============ -->
+    <section id="menu-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+      <div class="modal-window menu-window">
+        <header class="modal-head">
+          <div>
+            <span class="modal-eyebrow">ISTIRAHAT SEJENAK</span>
+            <h2 id="menu-title">Jurnal Petualang</h2>
+          </div>
+          <button class="icon-btn close-modal" data-close="menu-overlay" type="button" aria-label="Tutup jurnal"><svg class="icon"><use href="#i-close"/></svg></button>
+        </header>
+        <div class="menu-tabs" role="tablist" aria-label="Bagian jurnal">
+          <button class="menu-tab active" data-tab="bag" role="tab" aria-selected="true" type="button"><svg class="icon icon-xs"><use href="#i-bag"/></svg> Tas</button>
+          <button class="menu-tab" data-tab="quest" role="tab" aria-selected="false" type="button"><svg class="icon icon-xs"><use href="#i-scroll"/></svg> Tugas</button>
+          <button class="menu-tab" data-tab="guide" role="tab" aria-selected="false" type="button"><svg class="icon icon-xs"><use href="#i-book"/></svg> Panduan</button>
+          <button class="menu-tab" data-tab="save" role="tab" aria-selected="false" type="button"><svg class="icon icon-xs"><use href="#i-save"/></svg> Simpan</button>
+        </div>
+        <div class="menu-body" id="menu-body"></div>
+      </div>
+    </section>
+
+    <!-- ============ TOKO ============ -->
+    <section id="shop-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shop-title">
+      <div class="modal-window shop-window">
+        <header class="modal-head">
+          <div>
+            <span class="modal-eyebrow">TOKO KELONTONG</span>
+            <h2 id="shop-title">Toko Ratna</h2>
+          </div>
+          <div class="shop-head-right">
+            <div class="gold-pill gold-pill-light"><svg class="icon icon-xs"><use href="#i-coin"/></svg><span id="shop-gold">25</span></div>
+            <button class="icon-btn close-modal" data-close="shop-overlay" type="button" aria-label="Tutup toko"><svg class="icon"><use href="#i-close"/></svg></button>
+          </div>
+        </header>
+        <p class="shop-greeting">“Barang yang tepat bisa mengubah perjalanan. Pilih dengan bijak, Nara!”</p>
+        <div class="shop-list" id="shop-list"></div>
+      </div>
+    </section>
+
+    <!-- ============ CARA BERMAIN ============ -->
+    <section id="help-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <div class="modal-window help-window">
+        <header class="modal-head">
+          <div>
+            <span class="modal-eyebrow">BUKU PANDUAN</span>
+            <h2 id="help-title">Cara Bermain</h2>
+          </div>
+          <button class="icon-btn close-modal" data-close="help-overlay" type="button" aria-label="Tutup panduan"><svg class="icon"><use href="#i-close"/></svg></button>
+        </header>
+        <div class="help-grid">
+          <article class="help-card">
+            <span class="help-num">01</span>
+            <h3>Jelajahi Lembah</h3>
+            <p>Gunakan <kbd>W A S D</kbd> atau tombol panah untuk berjalan. Di layar sentuh, gunakan tombol arah di kiri bawah. Tekan <kbd>E</kbd>, <kbd>Spasi</kbd>, atau tombol <b>A</b> untuk berbicara dan memeriksa benda.</p>
+          </article>
+          <article class="help-card">
+            <span class="help-num">02</span>
+            <h3>Bertarung dengan Cerdas</h3>
+            <p>Pertarungan berlangsung bergiliran. <b>Serang</b> memakai tongkat, <b>Sinar</b> menghabiskan MP untuk damage besar, <b>Doa</b> meredam serangan berikutnya, dan <b>Bertahan</b> memulihkan sedikit MP.</p>
+          </article>
+          <article class="help-card">
+            <span class="help-num">03</span>
+            <h3>Rawat Dirimu</h3>
+            <p><b>Ramuan Fajar</b> memulihkan HP, sedangkan <b>Teh Hangat</b> memulihkan MP. Buka Jurnal untuk memakai item, membaca petunjuk tugas, dan menyimpan permainan. Mata air di Hutan Kunang juga memulihkan tenaga.</p>
+          </article>
+          <article class="help-card">
+            <span class="help-num">04</span>
+            <h3>Ikuti Cahaya</h3>
+            <p>Penatua Arsa menanti di alun-alun desa. Kalahkan Serigala Bayang di Hutan Kunang, nyalakan dua Percikan Fajar di Kuil Embun, lalu hadapi Raja Bayang. Jangan lupa membantu Laras bila ada waktu!</p>
+          </article>
+        </div>
+        <div class="help-controls">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Gerak</span>
+          <span><kbd>E</kbd> Interaksi</span>
+          <span><kbd>B</kbd> Tas</span>
+          <span><kbd>Tab</kbd> Jurnal</span>
+          <span><kbd>Esc</kbd> Tutup</span>
+        </div>
+        <button class="btn btn-primary btn-wide" data-close="help-overlay" type="button">Siap, Ayo Mulai! <svg class="icon"><use href="#i-arrow"/></svg></button>
+      </div>
+    </section>
+
+    <!-- ============ KONFIRMASI ============ -->
+    <section id="confirm-overlay" class="overlay modal-overlay confirm-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="confirm-window">
+        <div class="confirm-icon"><svg class="icon"><use href="#i-star"/></svg></div>
+        <h2 id="confirm-title">Yakin?</h2>
+        <p id="confirm-text"></p>
+        <div class="confirm-actions">
+          <button class="btn btn-glass-dark" id="confirm-cancel" type="button">Batal</button>
+          <button class="btn btn-primary" id="confirm-ok" type="button">Ya, lanjutkan</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PENUTUP ============ -->
+    <section id="ending-overlay" class="overlay ending-overlay hidden" aria-label="Penutup cerita">
+      <div class="ending-stars" aria-hidden="true"></div>
+      <div class="ending-content">
+        <div class="ending-star-mark" aria-hidden="true">
+          <span class="ending-ring ring-one"></span>
+          <span class="ending-ring ring-two"></span>
+          <svg class="icon"><use href="#i-star"/></svg>
+        </div>
+        <span class="ending-eyebrow">TAMAT</span>
+        <h2>Cahaya Kembali Bersinar</h2>
+        <p class="ending-lead">Kabut kelabu tersibak oleh sinar keemasan. Bintang Fajar kembali berbinar di atas Lembah Fajar, dan tawa anak-anak terdengar lagi di sepanjang jalan desa.</p>
+        <blockquote>“Kegelapan tidak pernah benar-benar pergi; ia hanya menunggu seseorang yang cukup berani untuk menyalakan cahaya.”</blockquote>
+        <div class="ending-stats" id="ending-stats"></div>
+        <div class="ending-actions">
+          <button class="btn btn-primary" id="ending-explore" type="button"><svg class="icon"><use href="#i-home"/></svg><span>Jelajahi Lembah Lagi</span></button>
+          <button class="btn btn-glass" id="ending-title" type="button"><svg class="icon"><use href="#i-star"/></svg><span>Kembali ke Judul</span></button>
+        </div>
+        <p class="ending-thanks">Terima kasih sudah menemani Nara. — <b>Bintang Fajar</b></p>
+      </div>
+    </section>
+
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+    <div id="screen-fade" class="screen-fade" aria-hidden="true"></div>
+  </main>
+
+  <noscript>
+    <div class="noscript-note">Game ini membutuhkan JavaScript untuk berjalan. Aktifkan JavaScript di peramban Anda, lalu muat ulang halaman.</div>
+  </noscript>
+
+  <script src="js/data.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/scenes.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

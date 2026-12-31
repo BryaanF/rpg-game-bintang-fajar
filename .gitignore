@@ -1,0 +1,4 @@
+# Profil Chrome & tangkapan layar sementara saat pengujian
+.chrome-test/
+tests/screens/
+node_modules/
