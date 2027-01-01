@@ -1,0 +1,37 @@
+name: Quality Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Unit test (tanpa browser)
+        run: node tests/run-all.mjs --unit-only
+
+      - name: E2E (Chrome headless + server statis)
+        run: node tests/run-all.mjs --e2e-only
+
+      - name: Simpan screenshot diagnostik bila gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-gagal
+          path: tests/screens/
+          if-no-files-found: ignore
+          retention-days: 7

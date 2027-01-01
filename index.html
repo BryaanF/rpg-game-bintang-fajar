@@ -230,32 +230,8 @@
               <p id="battle-log-text">Kabut mulai terasa berat... Siapkan langkahmu!</p>
             </div>
           </div>
-          <div class="battle-command" id="battle-command" role="group" aria-label="Pilihan aksi">
-            <button class="command-btn cmd-attack" data-action="attack" type="button">
-              <span class="cmd-icon"><svg class="icon"><use href="#i-sword"/></svg></span>
-              <span class="cmd-copy"><strong>Serang</strong><small>Pukulan tongkat</small></span>
-            </button>
-            <button class="command-btn cmd-skill" data-action="sinar" type="button">
-              <span class="cmd-icon"><svg class="icon"><use href="#i-spark"/></svg></span>
-              <span class="cmd-copy"><strong>Sinar</strong><small><span id="sinar-cost">7</span> MP</small></span>
-            </button>
-            <button class="command-btn cmd-item" data-action="item" type="button">
-              <span class="cmd-icon"><svg class="icon"><use href="#i-potion"/></svg></span>
-              <span class="cmd-copy"><strong>Ramuan</strong><small id="ramuan-count">×3</small></span>
-            </button>
-            <button class="command-btn cmd-pray" data-action="doa" type="button">
-              <span class="cmd-icon"><svg class="icon"><use href="#i-heart"/></svg></span>
-              <span class="cmd-copy"><strong>Doa</strong><small><span id="doa-cost">7</span> MP</small></span>
-            </button>
-            <button class="command-btn cmd-guard" data-action="guard" type="button">
-              <span class="cmd-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
-              <span class="cmd-copy"><strong>Bertahan</strong><small>Redam + pulihkan MP</small></span>
-            </button>
-            <button class="command-btn cmd-flee" data-action="flee" type="button">
-              <span class="cmd-icon"><svg class="icon"><use href="#i-wind"/></svg></span>
-              <span class="cmd-copy"><strong>Kabur</strong><small>Peluang 70%</small></span>
-            </button>
-          </div>
+          <!-- Tombol aksi diisi dari BF.BATTLE_ACTIONS oleh game.js -->
+          <div class="battle-command" id="battle-command" role="group" aria-label="Pilihan aksi"></div>
         </div>
       </div>
 
@@ -398,10 +374,24 @@
     <div class="noscript-note">Game ini membutuhkan JavaScript untuk berjalan. Aktifkan JavaScript di peramban Anda, lalu muat ulang halaman.</div>
   </noscript>
 
-  <script src="js/data.js"></script>
+  <!-- Urutan penting: config -> core -> data -> state -> systems -> render -> UI. -->
+  <script src="js/config.js"></script>
+  <script src="js/core/util.js"></script>
+  <script src="js/core/rules.js"></script>
+  <script src="js/data/items.js"></script>
+  <script src="js/data/enemies.js"></script>
+  <script src="js/data/world.js"></script>
+  <script src="js/data/story.js"></script>
+  <script src="js/core/state.js"></script>
+  <script src="js/systems/quests.js"></script>
+  <script src="js/systems/inventory.js"></script>
+  <script src="js/systems/story.js"></script>
+  <script src="js/systems/battle.js"></script>
   <script src="js/audio.js"></script>
+  <script src="js/render.js"></script>
   <script src="js/art.js"></script>
   <script src="js/scenes.js"></script>
+  <script src="js/core/validate.js"></script>
   <script src="js/game.js"></script>
 </body>
 </html>

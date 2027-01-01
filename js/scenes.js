@@ -1,6 +1,18 @@
 /* =========================================================
    BINTANG FAJAR — mesin gambar dunia & pertarungan
    Dunia dirender bertahap (cached) lalu ditempeli objek animasi.
+   Koordinat logika tetap 640x360 (VIEW_W/VIEW_H) dan TILE 32.
+   Backing store mengikuti BF.Config.RENDER_SCALE lewat BF.Render:
+   semua gambar tetap ditulis dalam koordinat logika, transform
+   canvas yang menskalakan ke piksel fisik (tanpa smoothing).
+   Peta dibakar ke cache pada skala canvas tujuan; objek dinamis
+   dan NPC disusun sekali per peta lalu digambar ulang tiap bingkai
+   menurut kedalaman y tanpa membuat closure/array baru.
+   Handler tile/objek/efek ada di registry BF.Render; lihat
+   BF.Render.registerTile/registerObject/registerEffect dan blok
+   "REGISTRASI HANDLER BAWAAN" di bagian bawah berkas. Tipe yang
+   tidak dikenal tidak melempar error: dilewati/diganti dan
+   console.warn dipanggil sekali.
    ========================================================= */
 (function () {
   'use strict';
@@ -8,10 +20,79 @@
   var BF = (window.BF = window.BF || {});
   var U = BF.Art._util;
   var R = U.R, glow = U.glow, poly = U.poly, hash = U.hash, shade = U.shade;
-  var T = BF.TILE, VW = BF.VIEW_W, VH = BF.VIEW_H;
+  var CFG = BF.Config || {};
+  var T = BF.TILE || CFG.TILE || 32;
+  var VW = BF.VIEW_W || CFG.VIEW_W || 640;
+  var VH = BF.VIEW_H || CFG.VIEW_H || 360;
   var TAU = Math.PI * 2;
+  var MAX_SCALE = 4;
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  /* ---------- Registry handler & peringatan ---------- */
+  var tileLocal = Object.create(null);
+  var objectLocal = Object.create(null);
+  var effectLocal = Object.create(null);
+  var sceneWarned = Object.create(null);
+
+  function renderer() { return BF.Render || null; }
+
+  function warnOnce(key, message) {
+    var r = renderer();
+    if (r && r.warnOnce) { r.warnOnce('scenes:' + key, message); return; }
+    if (sceneWarned[key]) return;
+    sceneWarned[key] = true;
+    if (typeof console !== 'undefined' && console.warn) console.warn('[Bintang Fajar] ' + message);
+  }
+
+  /* Definisi lokal selalu diisi; bila BF.Render ada, handler juga
+     didaftarkan ke registry sehingga bisa ditimpa/diperluas dari luar. */
+  function defineTile(ch, fn) {
+    tileLocal[ch] = fn;
+    var r = renderer();
+    if (r && r.registerTile) r.registerTile(ch, fn);
+  }
+  function tileFn(ch) {
+    var r = renderer();
+    if (r && r.getTile) {
+      var fn = r.getTile(ch);
+      if (fn) return fn;
+    }
+    return tileLocal[ch] || null;
+  }
+  function defineObject(type, spec) {
+    objectLocal[type] = spec;
+    var r = renderer();
+    if (r && r.registerObject) r.registerObject(type, spec);
+  }
+  function objectFn(type) {
+    var r = renderer();
+    if (r && r.getObject) {
+      var spec = r.getObject(type);
+      if (spec) return spec;
+    }
+    return objectLocal[type] || null;
+  }
+  function defineEffect(name, fn) {
+    effectLocal[name] = fn;
+    var r = renderer();
+    if (r && r.registerEffect) r.registerEffect(name, fn);
+  }
+  function effectFn(name) {
+    var r = renderer();
+    if (r && r.getEffect) {
+      var fn = r.getEffect(name);
+      if (fn) return fn;
+    }
+    return effectLocal[name] || null;
+  }
+
+  function normalizeScale(value) {
+    var n = (typeof value === 'number') ? value : parseFloat(value);
+    if (!isFinite(n) || n < 1) return 1;
+    return Math.min(MAX_SCALE, n);
+  }
+  function scaleKey(s) { return String(Math.round(s * 1000) / 1000); }
 
   var THEMES = {
     village: {
@@ -76,6 +157,15 @@
   }
   BF.Scenes = BF.Scenes || {};
   var S = BF.Scenes;
+
+  /* ---------- Cache peta & daftar aktor ----------
+     cache       : 'mapId@skala' -> canvas peta yang sudah dibakar
+     mapInfoCache: mapId -> { objek statis terurut, aktor dinamis, air, kunang }
+     Keduanya dibuang oleh clearCache(); game.js memanggilnya saat
+     peta dibangun ulang dan BF.Render saat handler baru didaftarkan. */
+  var cache = {};
+  var mapInfoCache = {};
+  S.clearCache = function () { cache = {}; mapInfoCache = {}; };
 
   /* =========================================================
      TILE DASAR
@@ -243,22 +333,13 @@
 
   function drawTile(ctx, map, x, y, th) {
     var ch = map.grid[y][x];
-    var px = x * T, py = y * T;
-    if (ch === 'T') { drawGrass(ctx, px, py, x, y, th, ','); drawTree(ctx, px + 16, py + 29, th, x, y); return; }
-    if (ch === ',') { drawGrass(ctx, px, py, x, y, th, ','); return; }
-    if (ch === '*') { drawGrass(ctx, px, py, x, y, th, '*'); return; }
-    if (ch === 'p') { drawPath(ctx, px, py, x, y, th, map.grid); return; }
-    if (ch === 's') { drawPlaza(ctx, px, py, x, y, th); return; }
-    if (ch === 'w') { drawWater(ctx, px, py, x, y, th); return; }
-    if (ch === 'b') { drawBridge(ctx, px, py, x, y, th); return; }
-    if (ch === '#') { drawWall(ctx, px, py, x, y, th); return; }
-    if (ch === 'c') { drawCarpet(ctx, px, py, x, y, th); return; }
-    if (ch === 'x') {
-      if (map.theme === 'temple') drawPlaza(ctx, px, py, x, y, th);
-      else drawGrass(ctx, px, py, x, y, th, ',');
-      return;
+    var fn = tileFn(ch);
+    if (!fn) {
+      warnOnce('tile:' + ch, 'Tile "' + ch + '" tidak dikenal di peta "' + map.id + '" (x=' + x + ', y=' + y + '); memakai rumput. Daftarkan lewat BF.Render.registerTile(karakter, fungsi).');
+      fn = tileFn(',');
     }
-    drawGrass(ctx, px, py, x, y, th, ',');
+    if (fn) fn(ctx, map, x, y, th);
+    else drawGrass(ctx, x * T, y * T, x, y, th, ',');
   }
 
   /* =========================================================
@@ -650,44 +731,136 @@
     R(ctx, '#57a67d', px - 2, py, 2, 2);
   }
 
-  function drawObjectStatic(ctx, map, o) {
-    switch (o.type) {
-      case 'house': drawHouse(ctx, o, THEMES[map.theme]); break;
-      case 'well': drawWell(ctx, o); break;
-      case 'sign': drawSign(ctx, o); break;
-      case 'crate': drawCrate(ctx, o); break;
-      case 'barrel': drawBarrel(ctx, o); break;
-      case 'pillar': drawPillar(ctx, o); break;
-      case 'statue': drawStatue(ctx, o); break;
-      case 'throne': drawThrone(ctx, o); break;
-      case 'brazier': drawBrazierBase(ctx, o); break;
-      case 'spring': drawSpringBase(ctx, o); break;
-      default: break;
+  function themeFor(map) {
+    var th = THEMES[map.theme];
+    if (!th) {
+      warnOnce('theme:' + map.theme, 'Tema peta "' + map.theme + '" (peta "' + map.id + '") tidak dikenal; memakai tema village.');
+      th = THEMES.village;
     }
+    return th;
+  }
+
+  function unknownObject(map, o) {
+    warnOnce('object:' + map.id + ':' + o.type, 'Objek tak dikenal: tipe "' + o.type + '" di peta "' + map.id + '". Objek dilewati; daftarkan lewat BF.Render.registerObject(tipe, { draw: fn, effect: namaEfek }).');
   }
 
   /* =========================================================
-     PRERENDER PETA
+     DATA PETA & CACHE
+     Disusun sekali per peta lalu dipakai ulang tiap bingkai:
+     - staticObjects: objek ber-handler draw, terurut y (stabil
+       menurut urutan data) untuk dibakar ke cache.
+     - actors: efek objek + NPC, terurut y; hero disisipkan saat
+       menggambar (lihat drawWorld).
+     - water: tile air untuk animasi; flies: parameter kunang/debu
+       (hash dihitung sekali, bukan tiap bingkai).
      ========================================================= */
-  var cache = {};
-
-  S.getMapCanvas = function (mapId) {
-    if (cache[mapId]) return cache[mapId];
-    var map = BF.maps[mapId];
+  function getMapInfo(mapId) {
+    var map = BF.maps && BF.maps[mapId];
     if (!map) return null;
+    var npcs = BF.NPCS || {};
+    var cached = mapInfoCache[mapId];
+    if (cached && cached.map === map && cached.npcs === npcs) return cached;
+
+    var th = themeFor(map);
+    var info = {
+      mapId: mapId, map: map, npcs: npcs, th: th,
+      staticObjects: [], actors: [], water: [], flies: []
+    };
+    var objs = map.objects || [];
+    var seq = 0;
+    for (var i = 0; i < objs.length; i++) {
+      var o = objs[i];
+      var spec = objectFn(o.type);
+      if (!spec) { unknownObject(map, o); continue; }
+      if (typeof spec.draw === 'function') info.staticObjects.push({ o: o, order: i });
+      if (spec.effect) {
+        var effectName = spec.effect;
+        var fn = (typeof effectName === 'function') ? effectName : effectFn(effectName);
+        if (fn) {
+          info.actors.push({
+            kind: 'object', o: o, y: o.y * T, fn: fn, order: seq++,
+            active: (typeof spec.active === 'function') ? spec.active : null
+          });
+        } else if (typeof effectName === 'string') {
+          warnOnce('effect:' + effectName, 'Efek "' + effectName + '" untuk objek "' + o.type + '" tidak terdaftar; objek digambar tanpa efek. Daftarkan lewat BF.Render.registerEffect(nama, fungsi).');
+        }
+      }
+    }
+    info.staticObjects.sort(function (a, b) { return (a.o.y - b.o.y) || (a.order - b.order); });
+
+    var ids = Object.keys(npcs);
+    for (var n = 0; n < ids.length; n++) {
+      var npc = npcs[ids[n]];
+      if (!npc || npc.map !== mapId) continue;
+      info.actors.push({ kind: 'npc', id: ids[n], n: npc, y: npc.y, order: seq++ });
+    }
+    info.actors.sort(function (a, b) { return (a.y - b.y) || (a.order - b.order); });
+
+    var grid = map.grid || [];
+    for (var gy = 0; gy < map.h; gy++) {
+      var row = grid[gy];
+      if (!row) continue;
+      for (var gx = 0; gx < map.w; gx++) {
+        if (row[gx] === 'w') info.water.push({ tx: gx, ty: gy, px: gx * T, py: gy * T });
+      }
+    }
+
+    if (th.showFireflies || th.ambient === 'motes') {
+      var count = th.ambient === 'fireflies' ? 22 : 12;
+      for (var fi = 0; fi < count; fi++) {
+        info.flies.push({
+          i: fi,
+          bx: 30 + hash(fi * 3.1, 7.7) * (map.w * T - 60),
+          by: 40 + hash(fi * 5.3, 2.1) * (map.h * T - 80),
+          spX: 0.32 + hash(fi, 1) * 0.3,
+          spY: 0.26 + hash(fi, 4) * 0.25,
+          aSpeed: 1.1 + hash(fi, 9) * 1.6,
+          r: 6 + hash(fi, 3) * 4
+        });
+      }
+    }
+    mapInfoCache[mapId] = info;
+    return info;
+  }
+
+  /* Cache peta dibuat pada skala canvas tujuan (bukan hanya skala
+     Config) agar drawImage 1:1 piksel dan bebas smoothing. Kunci cache
+     menyertakan skala; clearCache() membuang semuanya. */
+  S.getMapCanvas = function (mapId, scale) {
+    var r = renderer();
+    var s = (scale === undefined || scale === null)
+      ? ((r && r.getWorldScale) ? r.getWorldScale() : ((BF.Config && BF.Config.RENDER_SCALE) || BF.RENDER_SCALE || 1))
+      : scale;
+    s = normalizeScale(s);
+    var key = mapId + '@' + scaleKey(s);
+    if (cache[key]) return cache[key];
+    var map = BF.maps && BF.maps[mapId];
+    if (!map) return null;
+    var info = getMapInfo(mapId);
+    if (!info) return null;
     var c = document.createElement('canvas');
-    c.width = map.w * T;
-    c.height = map.h * T;
+    c.width = Math.max(1, Math.round(map.w * T * s));
+    c.height = Math.max(1, Math.round(map.h * T * s));
     var ctx = c.getContext('2d');
+    if (!ctx) {
+      warnOnce('canvas2d', 'Canvas 2D tidak tersedia untuk cache peta "' + mapId + '".');
+      return null;
+    }
     ctx.imageSmoothingEnabled = false;
-    var th = THEMES[map.theme] || THEMES.village;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+    var th = info.th;
     for (var y = 0; y < map.h; y++) {
       for (var x = 0; x < map.w; x++) drawTile(ctx, map, x, y, th);
     }
-    // objek statis diurutkan berdasarkan kaki agar tumpang tindih benar
-    var objs = (map.objects || []).slice().sort(function (a, b) { return a.y - b.y; });
-    objs.forEach(function (o) { drawObjectStatic(ctx, map, o); });
-    cache[mapId] = c;
+    // objek statis sudah terurut menurut kaki (stabil) di getMapInfo
+    var objs = info.staticObjects;
+    for (var i = 0; i < objs.length; i++) {
+      var o = objs[i].o;
+      var spec = objectFn(o.type);
+      if (!spec) { unknownObject(map, o); continue; }
+      if (typeof spec.draw === 'function') spec.draw(ctx, o, map, th);
+    }
+    cache[key] = c;
     return c;
   };
 
@@ -783,9 +956,11 @@
     R(ctx, '#fff5d2', px + 17, py - 19, 2, 2);
   }
 
-  function drawBarrier(ctx, map, open, time, camX, camY) {
+  function drawBarrier(ctx, env) {
+    var map = env.map;
+    var camX = env.camX, camY = env.camY, time = env.time;
     var b = map.barriers && map.barriers[0];
-    if (!b || open) return;
+    if (!b || env.barrierOpen) return;
     ctx.save();
     ctx.translate(-(camX || 0), -(camY || 0));
     var x = b.x * T, y = b.y * T, w = b.w * T, h = b.h * T;
@@ -837,34 +1012,60 @@
     poly(ctx, color, [[gx - 4, gy + 8 + bob], [gx + 4, gy + 8 + bob], [gx, gy + 13 + bob]]);
   }
 
-  function drawWorldFireflies(ctx, map, camX, camY, time) {
-    var th = THEMES[map.theme];
-    if (!th.showFireflies && th.ambient !== 'motes') return;
-    var n = th.ambient === 'fireflies' ? 22 : 12;
-    for (var i = 0; i < n; i++) {
-      var bx = 30 + hash(i * 3.1, 7.7) * (map.w * T - 60);
-      var by = 40 + hash(i * 5.3, 2.1) * (map.h * T - 80);
-      var x = bx + Math.sin(time * (0.32 + hash(i, 1) * 0.3) + i) * 26;
-      var y = by + Math.cos(time * (0.26 + hash(i, 4) * 0.25) + i * 1.7) * 16;
+  /* Animasi riak air: hanya tile air yang terlihat. Daftar tile air
+     sudah dihitung sekali di getMapInfo (urutan baris-mayor sama
+     seperti pemindaian kotak tampilan sebelumnya). */
+  function drawWaterFx(ctx, env) {
+    var map = env.map;
+    var tiles = env.mapInfo.water;
+    var camX = env.camX, camY = env.camY, time = env.time;
+    var tx0 = Math.max(0, Math.floor(camX / T)), tx1 = Math.min(map.w - 1, Math.floor((camX + VW) / T));
+    var ty0 = Math.max(0, Math.floor(camY / T)), ty1 = Math.min(map.h - 1, Math.floor((camY + VH) / T));
+    for (var i = 0; i < tiles.length; i++) {
+      var tile = tiles[i];
+      var tx = tile.tx, ty = tile.ty;
+      if (tx < tx0 || tx > tx1 || ty < ty0 || ty > ty1) continue;
+      var px = tile.px - camX, py = tile.py - camY;
+      var wave = Math.sin(time * 2.2 + tx * 0.9 + ty * 0.7);
+      var ox = Math.round(((time * 9 + tx * 13 + ty * 7) % 24));
+      ctx.fillStyle = 'rgba(210, 248, 250, 0.34)';
+      ctx.fillRect(px + ox, py + 6 + ((tx + ty) % 2) * 4, 7, 1);
+      ctx.fillStyle = 'rgba(230, 252, 252, 0.22)';
+      ctx.fillRect(px + 24 - ox, py + 17 + (ty % 2) * 3, 5, 1);
+      if (wave > 0.7) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.fillRect(px + 10 + (tx * 5) % 10, py + 26, 2, 2);
+      }
+    }
+  }
+
+  function drawWorldFireflies(ctx, env) {
+    var th = env.th;
+    var flies = env.mapInfo.flies;
+    if (!flies.length) return;
+    var camX = env.camX, camY = env.camY, time = env.time;
+    for (var i = 0; i < flies.length; i++) {
+      var f = flies[i];
+      var x = f.bx + Math.sin(time * f.spX + f.i) * 26;
+      var y = f.by + Math.cos(time * f.spY + f.i * 1.7) * 16;
       if (x < camX - 12 || x > camX + VW + 12 || y < camY - 12 || y > camY + VH + 12) continue;
-      var a = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(time * (1.1 + hash(i, 9) * 1.6) + i * 2.3));
+      var a = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(time * f.aSpeed + f.i * 2.3));
       var sx = x - camX, sy = y - camY;
       if (th.ambient === 'motes') {
         R(ctx, 'rgba(160, 232, 240,' + (a * 0.5).toFixed(2) + ')', Math.round(sx), Math.round(sy), 1, 1);
       } else {
-        glow(ctx, sx, sy, 6 + hash(i, 3) * 4, 'rgba(255, 218, 110, 0.8)', a * 0.75);
+        glow(ctx, sx, sy, f.r, 'rgba(255, 218, 110, 0.8)', a * 0.75);
         R(ctx, 'rgba(255, 248, 190,' + a.toFixed(2) + ')', Math.round(sx), Math.round(sy), 1, 1);
       }
     }
   }
 
-  function drawFog(ctx, map, time) {
-    var th = THEMES[map.theme];
+  function drawFog(ctx, env) {
+    var map = env.map;
+    var th = env.th;
+    var time = env.time;
     ctx.save();
     // lapisan kabut rendah
-    var g = ctx.createLinearGradient(0, VH * 0.58, 0, VH);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(1, th.fog.replace(/[\d.]+\)$/, function (m) { return m; }));
     ctx.fillStyle = th.fog;
     ctx.globalAlpha = 1;
     // pita kabut bergerak
@@ -886,7 +1087,29 @@
       ctx.fillRect(0, 250, VW, 110);
     }
     ctx.restore();
-    void g;
+  }
+
+  function drawGuideEffect(ctx, env) {
+    var guide = env.info.guide;
+    if (!guide || guide.map !== env.state.map) return;
+    var gsx = guide.x - env.camX, gsy = guide.y - env.camY;
+    if (gsx > -30 && gsx < VW + 30 && gsy > -40 && gsy < VH + 40) {
+      drawGuideStar(ctx, Math.round(gsx), Math.round(gsy), env.time, guide.color || '#ffd875');
+    }
+  }
+
+  function drawWorldTint(ctx, env) {
+    if (env.theme === 'village') {
+      var camX = env.camX, camY = env.camY;
+      var vg = ctx.createRadialGradient(camX + VW * 0.78, camY + 40, 20, camX + VW * 0.78, camY + 40, 320);
+      vg.addColorStop(0, 'rgba(255, 205, 130, 0.13)');
+      vg.addColorStop(1, 'rgba(255, 205, 130, 0)');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, VW, VH);
+    } else if (env.theme === 'temple') {
+      ctx.fillStyle = 'rgba(40, 60, 130, 0.1)';
+      ctx.fillRect(0, 0, VW, VH);
+    }
   }
 
   function drawBubble(ctx, x, y, symbol, time, color) {
@@ -909,11 +1132,24 @@
   /* =========================================================
      GAMBAR DUNIA
      ========================================================= */
-  S.getCamera = function (state) {
+  var cameraScratch = { x: 0, y: 0 };
+  var envScratch = {
+    map: null, mapId: '', mapInfo: null, th: null, theme: '',
+    state: null, info: null, time: 0, camX: 0, camY: 0,
+    barrierOpen: false, scale: 1
+  };
+
+  function readCamera(state, out) {
     var map = BF.maps[state.map];
     var camX = clamp(state.px - VW / 2, 0, map.w * T - VW);
     var camY = clamp(state.py - 196, 0, map.h * T - VH);
-    return { x: Math.round(camX), y: Math.round(camY) };
+    out.x = Math.round(camX);
+    out.y = Math.round(camY);
+    return out;
+  }
+
+  S.getCamera = function (state) {
+    return readCamera(state, { x: 0, y: 0 });
   };
 
   S.worldToScreen = function (state, wx, wy) {
@@ -921,147 +1157,148 @@
     return { x: wx - cam.x, y: wy - cam.y };
   };
 
+  function runWorldEffect(name, ctx, env) {
+    var fn = effectFn(name);
+    if (!fn) {
+      warnOnce('world-effect:' + name, 'Efek dunia "' + name + '" tidak terdaftar; dilewati. Daftarkan lewat BF.Render.registerEffect(nama, fungsi).');
+      return;
+    }
+    fn(ctx, env);
+  }
+
+  function drawNpcActor(ctx, actor, env) {
+    var n = actor.n;
+    var camX = env.camX, camY = env.camY;
+    // bayangan & sprite
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 16, 15, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(n.x - camX, n.y - camY - 1, 12, 4.5, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    BF.Art.drawPerson(ctx, n.x - camX, n.y - camY, n.look, n.dir, 0, 2);
+    var marks = env.info.npcMarks;
+    if (marks && marks[actor.id]) {
+      var mark = marks[actor.id];
+      if (mark === 'quest') drawGuideStar(ctx, Math.round(n.x - camX), Math.round(n.y - camY - 68), env.time);
+      else if (mark === 'talk') drawBubble(ctx, Math.round(n.x - camX), Math.round(n.y - camY - 70), '!', env.time, '#ffd36c');
+    }
+  }
+
+  function drawWorldHero(ctx, state, env, hx, hy) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 16, 15, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(hx, hy - 1, 12, 4.5, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    var info = env.info;
+    // cahaya lentera kecil dari tas
+    if (info.lamp) {
+      var lgf = 0.75 + 0.25 * Math.sin(env.time * 3.3);
+      glow(ctx, hx + 1, hy - 22, 30 * lgf, 'rgba(255, 200, 100, 0.34)', 0.8);
+    }
+    var walking = !!info.walking;
+    var frame = walking ? (Math.floor(info.animTime * 9) % 4) : 0;
+    BF.Art.drawHero(ctx, hx, hy, state.dir, frame, 2);
+  }
+
   S.drawWorld = function (ctx, state, time, info) {
     var map = BF.maps[state.map];
     if (!map) return;
     info = info || {};
-    var th = THEMES[map.theme] || THEMES.village;
-    var cam = S.getCamera(state);
+    var mapInfo = getMapInfo(state.map);
+    if (!mapInfo) return;
+    var th = mapInfo.th;
+    var cam = readCamera(state, cameraScratch);
     var camX = cam.x, camY = cam.y;
 
+    // Backing store mengikuti RENDER_SCALE; seluruh gambar di bawah
+    // memakai koordinat logika 640x360 lewat transform ini.
+    var render = renderer();
+    if (render && render.ensure) render.ensure(ctx.canvas, 'world');
+    var scale = (ctx.canvas && ctx.canvas.width > 0) ? ctx.canvas.width / VW : 1;
+    if (!(scale > 0)) scale = 1;
+
+    ctx.save();
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, VW, VH);
-    var mapCanvas = S.getMapCanvas(state.map);
-    if (mapCanvas) ctx.drawImage(mapCanvas, camX, camY, VW, VH, 0, 0, VW, VH);
 
-    // animasi air yang terlihat
-    var tx0 = Math.max(0, Math.floor(camX / T)), tx1 = Math.min(map.w - 1, Math.floor((camX + VW) / T));
-    var ty0 = Math.max(0, Math.floor(camY / T)), ty1 = Math.min(map.h - 1, Math.floor((camY + VH) / T));
-    for (var ty = ty0; ty <= ty1; ty++) {
-      for (var tx = tx0; tx <= tx1; tx++) {
-        if (map.grid[ty][tx] === 'w') {
-          var px = tx * T - camX, py = ty * T - camY;
-          var wave = Math.sin(time * 2.2 + tx * 0.9 + ty * 0.7);
-          var ox = Math.round(((time * 9 + tx * 13 + ty * 7) % 24));
-          ctx.fillStyle = 'rgba(210, 248, 250, 0.34)';
-          ctx.fillRect(px + ox, py + 6 + ((tx + ty) % 2) * 4, 7, 1);
-          ctx.fillStyle = 'rgba(230, 252, 252, 0.22)';
-          ctx.fillRect(px + 24 - ox, py + 17 + (ty % 2) * 3, 5, 1);
-          if (wave > 0.7) {
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
-            ctx.fillRect(px + 10 + (tx * 5) % 10, py + 26, 2, 2);
-          }
-        }
+    var mapCanvas = S.getMapCanvas(state.map, scale);
+    if (mapCanvas) ctx.drawImage(mapCanvas, camX * scale, camY * scale, VW * scale, VH * scale, 0, 0, VW, VH);
+
+    // env dipakai ulang tiap bingkai; handler tidak boleh menyimpannya.
+    var env = envScratch;
+    env.map = map;
+    env.mapId = state.map;
+    env.mapInfo = mapInfo;
+    env.th = th;
+    env.theme = map.theme;
+    env.state = state;
+    env.info = info;
+    env.time = time;
+    env.camX = camX;
+    env.camY = camY;
+    env.barrierOpen = BF.isBarrierOpen(state.map, state);
+    env.scale = scale;
+
+    // urutan efek dunia sama dengan sebelumnya
+    runWorldEffect('world.water', ctx, env);
+    runWorldEffect('world.barrier', ctx, env);
+
+    // aktor (efek objek + NPC) sudah terurut kedalaman; hero disisipkan
+    // pada posisi y yang sama seperti saat masih di-sort tiap bingkai.
+    var actors = mapInfo.actors;
+    var heroX = state.px - camX, heroY = state.py - camY;
+    var heroDepth = state.py + 0.1;
+    var heroDrawn = false;
+    for (var i = 0; i < actors.length; i++) {
+      var actor = actors[i];
+      if (!heroDrawn && actor.y > heroDepth) {
+        drawWorldHero(ctx, state, env, heroX, heroY);
+        heroDrawn = true;
       }
-    }
-
-    // kabut di lantai kuil & gerbang penghalang
-    var barrierOpen = BF.isBarrierOpen(state.map, state);
-    drawBarrier(ctx, map, barrierOpen, time, camX, camY);
-
-    // kumpulkan objek ber-depth
-    var drawables = [];
-    (map.objects || []).forEach(function (o) {
-      var wx = o.x * T, wy = o.y * T;
-      function drawInWorld(fn) {
+      if (actor.kind === 'npc') {
+        var sx = actor.n.x - camX, sy = actor.n.y - camY;
+        if (sx < -60 || sx > VW + 60 || sy < -90 || sy > VH + 60) continue;
+        drawNpcActor(ctx, actor, env);
+      } else {
+        // efek objek digambar dalam koordinat dunia
+        var active = actor.active;
+        if (active && !active(actor.o, env)) continue;
+        var drawEffect = actor.fn;
         ctx.save();
         ctx.translate(-camX, -camY);
-        fn();
+        drawEffect(ctx, actor.o, env);
         ctx.restore();
       }
-      if (o.type === 'lamp') {
-        drawables.push({ y: wy, draw: function () { drawInWorld(function () { drawLamp(ctx, o, time); }); } });
-      } else if (o.type === 'brazier') {
-        var lit = o.id === 'brazier1' ? !!(info.flags && info.flags.brazier1) : !!(info.flags && info.flags.brazier2);
-        drawables.push({ y: wy, draw: function () { drawInWorld(function () { drawBrazierFire(ctx, o, lit, time); }); } });
-      } else if (o.type === 'moonflower') {
-        if (!(info.hasFlower)) drawables.push({ y: wy, draw: function () { drawInWorld(function () { drawMoonflower(ctx, o, time); }); } });
-      } else if (o.type === 'spring') {
-        drawables.push({ y: wy, draw: function () { drawInWorld(function () { drawSpringFx(ctx, o, time); }); } });
-      }
-    });
-
-    // NPC
-    var npcs = BF.NPCS || {};
-    Object.keys(npcs).forEach(function (id) {
-      var n = npcs[id];
-      if (n.map !== state.map) return;
-      var sx = n.x - camX, sy = n.y - camY;
-      if (sx < -60 || sx > VW + 60 || sy < -90 || sy > VH + 60) return;
-      drawables.push({ y: n.y, draw: function () {
-        // bayangan & sprite
-        ctx.save();
-        ctx.fillStyle = 'rgba(4, 16, 15, 0.32)';
-        ctx.beginPath();
-        ctx.ellipse(n.x - camX, n.y - camY - 1, 12, 4.5, 0, 0, TAU);
-        ctx.fill();
-        ctx.restore();
-        BF.Art.drawPerson(ctx, n.x - camX, n.y - camY, n.look, n.dir, 0, 2);
-        if (info.npcMarks && info.npcMarks[id]) {
-          var mark = info.npcMarks[id];
-          if (mark === 'quest') drawGuideStar(ctx, Math.round(n.x - camX), Math.round(n.y - camY - 68), time);
-          else if (mark === 'talk') drawBubble(ctx, Math.round(n.x - camX), Math.round(n.y - camY - 70), '!', time, '#ffd36c');
-        }
-      } });
-    });
-
-    // Nara
-    var hx = state.px - camX, hy = state.py - camY;
-    var walking = !!(info.walking);
-    var frame = walking ? (Math.floor(info.animTime * 9) % 4) : 0;
-    drawables.push({ y: state.py + 0.1, draw: function () {
-      ctx.save();
-      ctx.fillStyle = 'rgba(4, 16, 15, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(hx, hy - 1, 12, 4.5, 0, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-      // cahaya lentera kecil dari tas
-      if (info.lamp) {
-        var lgf = 0.75 + 0.25 * Math.sin(time * 3.3);
-        glow(ctx, hx + 1, hy - 22, 30 * lgf, 'rgba(255, 200, 100, 0.34)', 0.8);
-      }
-      BF.Art.drawHero(ctx, hx, hy, state.dir, frame, 2);
-    } });
-
-    drawables.sort(function (a, b) { return a.y - b.y; });
-    drawables.forEach(function (d) { d.draw(); });
-
-    // kunang-kunang & debu
-    drawWorldFireflies(ctx, map, camX, camY, time);
-
-    // spidol pemandu
-    if (info.guide) {
-      var g = info.guide;
-      if (g.map === state.map) {
-        var gsx = g.x - camX, gsy = g.y - camY;
-        if (gsx > -30 && gsx < VW + 30 && gsy > -40 && gsy < VH + 40) {
-          drawGuideStar(ctx, Math.round(gsx), Math.round(gsy), time, g.color || '#ffd875');
-        }
-      }
     }
+    if (!heroDrawn) drawWorldHero(ctx, state, env, heroX, heroY);
 
-    // kabut suasana
-    drawFog(ctx, map, time);
+    // kunang-kunang, spidol pemandu, kabut, semburat warna
+    runWorldEffect('world.fireflies', ctx, env);
+    runWorldEffect('world.guide', ctx, env);
+    runWorldEffect('world.fog', ctx, env);
+    runWorldEffect('world.tint', ctx, env);
 
-    // semburat warna hangat/dingin
-    if (map.theme === 'village') {
-      var vg = ctx.createRadialGradient(camX + VW * 0.78, camY + 40, 20, camX + VW * 0.78, camY + 40, 320);
-      vg.addColorStop(0, 'rgba(255, 205, 130, 0.13)');
-      vg.addColorStop(1, 'rgba(255, 205, 130, 0)');
-      ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, VW, VH);
-    } else if (map.theme === 'temple') {
-      ctx.fillStyle = 'rgba(40, 60, 130, 0.1)';
-      ctx.fillRect(0, 0, VW, VH);
-    }
+    ctx.restore();
   };
 
   /* =========================================================
      LATAR PERTARUNGAN
      ========================================================= */
   function drawBattleBg(ctx, bgKey, time, fx) {
-    var bg = BF.BATTLE_BG[bgKey] || BF.BATTLE_BG.forest;
+    var banks = BF.BATTLE_BG || {};
+    var bg = banks[bgKey];
+    if (!bg) {
+      bg = banks.forest;
+      if (bg) warnOnce('battle-bg:' + bgKey, 'Latar pertarungan "' + bgKey + '" tidak dikenal; memakai "forest". Tambahkan di BF.BATTLE_BG (data game).');
+    }
+    if (!bg) {
+      warnOnce('battle-bg:missing', 'Data latar pertarungan (BF.BATTLE_BG) tidak tersedia; latar dilewati.');
+      return;
+    }
     var horizon = 196;
     ctx.save();
     // langit
@@ -1226,7 +1463,13 @@
     if (!b) return;
     var def = b.def, e = b.enemy;
     var fx = b.fx;
+    // Backing store mengikuti RENDER_SCALE; arena tetap logika 640x360.
+    var render = renderer();
+    if (render && render.ensure) render.ensure(ctx.canvas, 'world');
+    var viewScale = (ctx.canvas && ctx.canvas.width > 0) ? ctx.canvas.width / VW : 1;
+    if (!(viewScale > 0)) viewScale = 1;
     ctx.save();
+    ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, VW, VH);
     ctx.save();
@@ -1343,5 +1586,89 @@
     if (!b.popups) b.popups = [];
     b.popups.push({ text: text, x: x, y: y, color: color || '#ffe07e', size: size || 22, born: performance.now(), life: life || 900 });
   };
-  S.clearCache = function () { cache = {}; };
+
+  /* =========================================================
+     REGISTRASI HANDLER BAWAAN
+     Handler di bawah menggantikan percabangan tipe lama. Untuk
+     menambah konten:
+       - Tile baru: BF.Render.registerTile(karakter, fn). Handler:
+         fn(ctx, map, x, y, th); panggil BF.Scenes.clearCache()
+         bila mendaftar langsung tanpa lewat BF.Render.
+       - Objek baru: BF.Render.registerObject('tipe', { draw, effect, active }).
+         draw(ctx, objek, map, th) dibakar sekali ke cache peta.
+         effect(ctx, objek, env) digambar tiap bingkai dalam koordinat
+         dunia. active(objek, env) opsional; bila false, efek dilewati
+         bingkai itu (contoh: bunga bulan yang sudah dipetik).
+         env = { map, mapId, mapInfo, th, theme, state, info, time,
+         camX, camY, barrierOpen, scale }; jangan menyimpan env.
+       - Efek baru: BF.Render.registerEffect('nama', fn). Efek dunia
+         dipanggil fn(ctx, env); efek objek fn(ctx, objek, env).
+     Peta baru cukup ditambahkan di data peta (js/data/world.js atau modul
+     js/data/*.js; BF.buildMaps) dengan theme yang terdaftar di
+     BF.THEMES. Tema tak dikenal -> village. Tipe tak dikenal ->
+     dilewati + console.warn sekali.
+     ========================================================= */
+
+  // --- tile ---
+  defineTile('T', function (ctx, map, x, y, th) {
+    var px = x * T, py = y * T;
+    drawGrass(ctx, px, py, x, y, th, ',');
+    drawTree(ctx, px + 16, py + 29, th, x, y);
+  });
+  defineTile(',', function (ctx, map, x, y, th) { drawGrass(ctx, x * T, y * T, x, y, th, ','); });
+  defineTile('*', function (ctx, map, x, y, th) { drawGrass(ctx, x * T, y * T, x, y, th, '*'); });
+  defineTile('p', function (ctx, map, x, y, th) { drawPath(ctx, x * T, y * T, x, y, th, map.grid); });
+  defineTile('s', function (ctx, map, x, y, th) { drawPlaza(ctx, x * T, y * T, x, y, th); });
+  defineTile('w', function (ctx, map, x, y, th) { drawWater(ctx, x * T, y * T, x, y, th); });
+  defineTile('b', function (ctx, map, x, y, th) { drawBridge(ctx, x * T, y * T, x, y, th); });
+  defineTile('#', function (ctx, map, x, y, th) { drawWall(ctx, x * T, y * T, x, y, th); });
+  defineTile('c', function (ctx, map, x, y, th) { drawCarpet(ctx, x * T, y * T, x, y, th); });
+  defineTile('x', function (ctx, map, x, y, th) {
+    var px = x * T, py = y * T;
+    if (map.theme === 'temple') drawPlaza(ctx, px, py, x, y, th);
+    else drawGrass(ctx, px, py, x, y, th, ',');
+  });
+
+  // --- objek (draw = dibakar ke cache; effect = overlay tiap bingkai) ---
+  defineObject('house', { draw: function (ctx, o, map, th) { drawHouse(ctx, o, th); } });
+  defineObject('well', { draw: function (ctx, o) { drawWell(ctx, o); } });
+  defineObject('sign', { draw: function (ctx, o) { drawSign(ctx, o); } });
+  defineObject('crate', { draw: function (ctx, o) { drawCrate(ctx, o); } });
+  defineObject('barrel', { draw: function (ctx, o) { drawBarrel(ctx, o); } });
+  defineObject('pillar', { draw: function (ctx, o) { drawPillar(ctx, o); } });
+  defineObject('statue', { draw: function (ctx, o) { drawStatue(ctx, o); } });
+  defineObject('throne', { draw: function (ctx, o) { drawThrone(ctx, o); } });
+  defineObject('brazier', { draw: function (ctx, o) { drawBrazierBase(ctx, o); }, effect: 'object.brazier' });
+  defineObject('spring', { draw: function (ctx, o) { drawSpringBase(ctx, o); }, effect: 'object.spring' });
+  defineObject('lamp', { effect: 'object.lamp' });
+  defineObject('moonflower', {
+    effect: 'object.moonflower',
+    // Bunga yang sudah dipetik tidak digambar (dan tidak diberi translate),
+    // sama seperti perilaku lama yang tidak memasukkannya ke daftar gambar.
+    active: function (o, env) { return !env.info.hasFlower; }
+  });
+  // Dekorasi yang sejak awal tidak punya gambar khusus: didaftarkan
+  // sebagai no-op agar data lama tidak memicu peringatan.
+  defineObject('fireflies', {});
+  defineObject('stump', {});
+
+  // --- efek objek ---
+  defineEffect('object.lamp', function (ctx, o, env) { drawLamp(ctx, o, env.time); });
+  defineEffect('object.brazier', function (ctx, o, env) {
+    var flags = env.info.flags;
+    var lit = o.id === 'brazier1' ? !!(flags && flags.brazier1) : !!(flags && flags.brazier2);
+    drawBrazierFire(ctx, o, lit, env.time);
+  });
+  defineEffect('object.moonflower', function (ctx, o, env) {
+    if (!env.info.hasFlower) drawMoonflower(ctx, o, env.time);
+  });
+  defineEffect('object.spring', function (ctx, o, env) { drawSpringFx(ctx, o, env.time); });
+
+  // --- efek dunia (urutan pemanggilan ada di drawWorld) ---
+  defineEffect('world.water', drawWaterFx);
+  defineEffect('world.barrier', drawBarrier);
+  defineEffect('world.fireflies', drawWorldFireflies);
+  defineEffect('world.guide', drawGuideEffect);
+  defineEffect('world.fog', drawFog);
+  defineEffect('world.tint', drawWorldTint);
 })();

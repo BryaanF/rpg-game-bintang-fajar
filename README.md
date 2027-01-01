@@ -106,58 +106,56 @@ Tips: Mata Air Kunang di selatan hutan memulihkan HP & MP penuh. Jangan segan me
 
 ```text
 .
-├─ index.html            # kerangka layar (judul, intro, dunia, dialog, tempur, jurnal, toko, penutup)
-├─ css/
-│  └─ style.css          # tema visual, animasi, tata letak responsif & sentuh
+├─ index.html            # kerangka layar, sprite ikon, urutan muat skrip
+├─ css/style.css         # tema visual, animasi, tata letak responsif & sentuh
 ├─ js/
-│  ├─ data.js            # peta, NPC, monster, item, toko, teks misi & tangkapan layar cerita
-│  ├─ audio.js           # mesin musik & SFX Web Audio prosedural (tanpa berkas audio)
+│  ├─ config.js          # konstanta mesin, keseimbangan, nilai awal permainan
+│  ├─ core/              # util, kondisi & efek, state/migrasi save, validasi konten
+│  ├─ data/              # item & toko, musuh, peta/NPC, quest/dialog/panduan
+│  ├─ systems/           # inventaris, quest, cerita, tempur (logika tanpa DOM)
+│  ├─ audio.js           # mesin musik & SFX Web Audio prosedural
+│  ├─ render.js          # skala resolusi & registry render
 │  ├─ art.js             # seni piksel: tokoh, potret, monster, ilustrasi judul
-│  ├─ scenes.js          # render peta dunia (cache tile), efek lingkungan, & arena tempur
-│  └─ game.js            # logika: state, input, dialog, misi, tempur, toko, simpan/muat
-├─ docs/screenshots/     # tangkapan layar untuk dokumentasi
-└─ tests/                # rangkaian uji E2E berperamban (lihat di bawah)
+│  ├─ scenes.js          # render dunia/tempur, cache peta, efek lingkungan
+│  └─ game.js            # controller: DOM, input, presentasi, alur layar
+├─ docs/                 # arsitektur, panduan ekstensi, kualitas, screenshot
+└─ tests/                # unit test, harness E2E, runner, screenshot diagnostik
 ```
 
-Pemuatan skrip berurutan: `data.js → audio.js → art.js → scenes.js → game.js`. Tidak ada modul eksternal/framework.
+Urutan muat skrip bersifat penting: `config.js → core/util.js → core/rules.js → data/* → core/state.js → systems/* → audio.js → render.js → art.js → scenes.js → core/validate.js → game.js`. Tidak ada modul eksternal, framework, atau langkah build; game tetap bisa dijalankan dari `file://`.
+
+Arsitektur, batas modul, dan alasan keputusannya dicatat di [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Cara menambah item, musuh, cerita, peta, mekanik, atau save baru ada di [docs/EXTENDING.md](docs/EXTENDING.md). Ringkasan refactor v2 dan perubahan yang disengaja ada di [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Pengujian
 
-Proyek ini diuji otomatis pada Chrome headless melalui Chrome DevTools Protocol tanpa dependensi npm. Cakupannya:
+Proyek ini diuji dengan unit test Node (tanpa dependency) dan E2E pada Chrome headless melalui Chrome DevTools Protocol. Cakupannya:
 
+- **`tests/unit/`** — aturan kondisi/efek, state & migrasi save, inventaris, kontrak data cerita/quest, aturan tempur deterministik, dan validasi konten.
 - **`tests/flow1.mjs`** — mulai baru, intro, dialog Arsa, jurnal tas, penggunaan ramuan & teh, toko & perlengkapan, simpan/muat, tugas sampingan Bunga Kunang, mata air, pertarungan acak (Bertahan, Doa, Sinar, Ramuan, kemenangan), tombol suara.
 - **`tests/flow2.mjs`** — Serigala Bayang (termasuk mengamuk & larangan kabur), level up, akar jembatan terbuka, perpindahan peta, gerbang kabut, dua Percikan Fajar, Raja Bayang (termasuk fase kedua), layar penutup, jelajah setelah tamat, kembali ke judul, lanjutkan simpanan tamat, kalah & bangkit di rumah.
 - **`tests/ui.mjs`** — tata letak ponsel potret 390×844, lanskap 844×390, layar 320×640, D-pad & tombol A sentuh, dialog, jurnal, toko, pertarungan, hasil, serta tombol tidak tertutup.
 - **`tests/extra.mjs`** — audio berbunyi setelah gestur, konfirmasi "Mulai Baru" saat ada simpanan, hapus simpanan, navigasi slide intro dengan Enter.
 - **`tests/final-shots.mjs`** — menghasilkan ulang tangkapan layar di `docs/screenshots/`.
 
-Seluruh rangkaian lulus pada pengujian terakhir. Untuk menjalankannya sendiri (butuh Node 22+ dengan `WebSocket` & `fetch`, Python, dan Chrome):
+Prasyarat E2E: Node 22+ (memakai `WebSocket` & `fetch` global), Python, dan Chrome. Dari akar proyek cukup jalankan satu perintah:
 
 ```powershell
-# terminal 1 — server statis di port yang dipakai uji
-python -m http.server 8123 --bind 127.0.0.1
-
-# terminal 2 — Chrome headless dengan port debug
-& "C:\Program Files\Google\Chrome\Application\chrome.exe" --headless=new `
-  --remote-debugging-port=9223 --user-data-dir="$env:TEMP\bintang-fajar-test" `
-  --autoplay-policy=no-user-gesture-required --window-size=1440,900 about:blank
-
-# terminal 3 — jalankan uji dari akar proyek
-node tests/flow1.mjs
-node tests/flow2.mjs
-node tests/ui.mjs
-node tests/extra.mjs
+node tests/run-all.mjs
 ```
 
-Uji berinteraksi melalui DOM, event keyboard/pointer asli, serta memeriksa state. Untuk keperluan diagnostik, `game.js` menyediakan getter `BF.__dev` (`state()`, `mode()`, `battle()`, `target()`). Tangkapan layar hasil uji ditulis ke `tests/screens/` (tidak perlu ikut dibagikan).
+Runner menjalankan unit test lalu E2E berurutan. Jika server `127.0.0.1:8123`/Chrome CDP `9223` yang cocok belum ada, runner menyalakannya sendiri dengan profil sementara dan membersihkannya setelah selesai; jika sudah ada, runner memakai ulang tanpa mematikannya. Opsi: `--unit-only`, `--e2e-only`, `--skip-unit`, `--help`. Untuk unit test saja: `node --test tests/unit`. `final-shots.mjs` tidak dijalankan runner karena menimpa screenshot dokumentasi; jalankan manual hanya jika memang ingin memperbarui gambar.
+
+Uji berinteraksi melalui DOM, event keyboard/pointer asli, serta memeriksa state. Untuk diagnostik, `BF.__dev` menyediakan `state()`, `mode()`, `battle()`, `target()`, dan `refreshHud()`. Tangkapan layar hasil uji ditulis ke `tests/screens/` (diabaikan Git). Detail quality gate dan cara menambah tes ada di [docs/QUALITY.md](docs/QUALITY.md).
 
 ## Catatan Teknis
 
 - Resolusi logika: dunia & tempur **640×360** piksel (diperbesar dengan `image-rendering: pixelated`), judul **1280×720**; bingkai game mengikuti rasio 16:9 di desktop dan memenuhi layar di ponsel potret.
-- Peta dirender sekali ke canvas cache lalu ditempeli objek dinamis; hanya karakter dan efek yang digambar per bingkai.
+- Peta dirender sekali ke canvas cache; daftar aktor/urutan kedalaman diprakomputasi per peta, dan HUD hanya di-update saat ada perubahan state penting. Saat menu/overlay modal, tempur, atau layar penutup tampil, render dunia dihentikan sementara (dialog tetap menggambar dunia di belakangnya).
+- `js/render.js` memisahkan ukuran logika dari backing store. Default `RENDER_SCALE=1` (640×360); nilai `2` merender dunia/tempur pada 1280×720. `TITLE_SCALE` dan `PORTRAIT_SCALE` tersedia terpisah; detail dan hasil pengukuran ada di [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Formasi tempur: `damage ≈ ATK × pengali + bonus − DEF × 0,62` dengan variasi acak; bos mendapat bonus serangan saat marah/fase kedua.
-- Rumus, tabel EXP, harga toko, dan data monster terpusat di `js/data.js`.
-- Simpanan dinormalisasi saat dimuat (nilai rusak/versi lama tidak membuat game berhenti).
+- Konstanta mesin, rumus, tabel EXP, dan nilai awal ada di `js/config.js`; data permainan (item, toko, musuh, peta, cerita) ada di `js/data/`. Aturan tempur deterministik ada di `js/systems/battle.js`.
+- Simpanan memakai `localStorage` dengan kunci `bintangFajar_save_v1` dan format internal versi 2. Save versi 1 tetap bisa dimuat lewat migrasi di `js/core/state.js`; nilai rusak dinormalisasi agar game tidak berhenti.
+- Multi-tab tidak didukung: satu slot simpanan dipakai bersama oleh semua tab peramban. Hindari membuka game di dua tab saat bermain.
 
 ## Kredit & Orisinalitas
 

@@ -1,18 +1,18 @@
 /* =========================================================
-   BINTANG FAJAR — logika permainan
+   BINTANG FAJAR — controller permainan & lapisan DOM
+   Aturan state, item, cerita, dan tempur ada di modul systems/.
    ========================================================= */
 (function () {
   'use strict';
 
   var BF = window.BF;
   if (!BF) return;
-  var T = BF.TILE;
-  var F = BF.FORMULA;
+  var Config = BF.Config;
+  var T = Config.TILE;
+  var U = BF.Util;
 
   function $(id) { return document.getElementById(id); }
-  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v); }
-  function D(who, text) { return { who: who, text: text }; }
+  var clamp = U.clamp;
 
   /* =========================================================
      DOM
@@ -52,12 +52,16 @@
   var battleMpFill = $('battle-mp-fill'), battleMpText = $('battle-mp-text');
   var battleLogText = $('battle-log-text'), battleLog = $('battle-log');
   var turnBadge = $('turn-badge'), turnText = $('turn-text');
-  var ramuanCount = $('ramuan-count'), sinarCost = $('sinar-cost'), doaCost = $('doa-cost');
+  var battleButtons = Object.create(null);
+  var battleHints = Object.create(null);
+  var battleKeyActions = Object.create(null);
   var btnSound = $('btn-sound'), soundIconUse = $('sound-icon-use');
 
   // Menu / shop / ending
   var menuBody = $('menu-body'), menuTabs = document.querySelectorAll('.menu-tab');
   var shopList = $('shop-list'), shopGold = $('shop-gold');
+  var shopTitle = $('shop-title');
+  var activeShop = null;
   var endingStats = $('ending-stats');
   var confirmTitle = $('confirm-title'), confirmText = $('confirm-text'), confirmOk = $('confirm-ok'), confirmCancel = $('confirm-cancel');
 
@@ -72,6 +76,7 @@
   var activeTab = 'bag';
   var nearestTarget = null;
   var dialogue = null;
+  var dialogueQueue = [];
   var battleObj = null;
   var transitioning = false;
   var transitionToken = 0;
@@ -87,7 +92,7 @@
   var lastFrame = performance.now();
   var locationCache = '';
 
-  var SPEED = 106;
+  var SPEED = Config.PLAYER_SPEED;
 
   /* =========================================================
      UTIL
@@ -134,139 +139,22 @@
   }
 
   /* =========================================================
-     PERSIAPAN PETA
+     STATE, SIMPAN, MUAT
      ========================================================= */
-  function prepareMaps() {
-    BF.maps = BF.buildMaps();
-    Object.keys(BF.maps).forEach(function (id) {
-      var m = BF.maps[id];
-      m._solidExtra = new Set(m.extraSolid || []);
-    });
-    if (BF.Scenes && BF.Scenes.clearCache) BF.Scenes.clearCache();
-  }
-
-  function findObject(mapId, type) {
-    var m = BF.maps[mapId];
-    if (!m) return null;
-    for (var i = 0; i < (m.objects || []).length; i++) {
-      if (m.objects[i].type === type) return m.objects[i];
-    }
-    return null;
-  }
-
-  /* =========================================================
-     STATE: NORMALISASI, SIMPAN, MUAT
-     ========================================================= */
-  function normalizeState(raw) {
-    var base = BF.INITIAL_STATE();
-    var s = raw && typeof raw === 'object' ? raw : base;
-    var p = s.player && typeof s.player === 'object' ? s.player : {};
-    ['lvl', 'xp', 'hp', 'maxHp', 'mp', 'maxMp', 'atk', 'def', 'gold'].forEach(function (k) {
-      if (!isFiniteNum(p[k])) p[k] = base.player[k];
-    });
-    p.lvl = clamp(Math.floor(p.lvl), 1, 10);
-    p.maxHp = Math.max(1, Math.floor(p.maxHp));
-    p.maxMp = Math.max(0, Math.floor(p.maxMp));
-    p.hp = clamp(Math.floor(p.hp), 0, p.maxHp);
-    p.mp = clamp(Math.floor(p.mp), 0, p.maxMp);
-    p.atk = Math.max(1, Math.floor(p.atk));
-    p.def = Math.max(0, Math.floor(p.def));
-    p.gold = Math.max(0, Math.floor(p.gold));
-    p.xp = Math.max(0, Math.floor(p.xp));
-    s.player = p;
-
-    var inv = {};
-    if (s.inventory && typeof s.inventory === 'object') {
-      Object.keys(s.inventory).forEach(function (id) {
-        var v = s.inventory[id];
-        if (BF.ITEMS[id] && isFiniteNum(v) && v > 0) inv[id] = Math.min(99, Math.floor(v));
-      });
-    } else {
-      Object.keys(base.inventory).forEach(function (id) { inv[id] = base.inventory[id]; });
-    }
-    s.inventory = inv;
-
-    var eq = s.equipment && typeof s.equipment === 'object' ? s.equipment : {};
-    var weapon = (typeof eq.weapon === 'string' && BF.ITEMS[eq.weapon] && BF.ITEMS[eq.weapon].slot === 'weapon') ? eq.weapon : null;
-    var armor = (typeof eq.armor === 'string' && BF.ITEMS[eq.armor] && BF.ITEMS[eq.armor].slot === 'armor') ? eq.armor : null;
-    s.equipment = { weapon: weapon, armor: armor };
-
-    s.keyItems = Array.isArray(s.keyItems) ? s.keyItems.filter(function (k, i, arr) { return BF.KEY_ITEMS[k] && arr.indexOf(k) === i; }) : [];
-    var flags = s.flags && typeof s.flags === 'object' ? s.flags : {};
-    s.flags = {
-      moonflowerPicked: !!flags.moonflowerPicked || s.keyItems.indexOf('moonflower') !== -1,
-      brazier1: !!flags.brazier1,
-      brazier2: !!flags.brazier2
-    };
-    var def = s.defeated && typeof s.defeated === 'object' ? s.defeated : {};
-    s.defeated = { serigala: !!def.serigala, raja: !!def.raja };
-    var st = s.stats && typeof s.stats === 'object' ? s.stats : {};
-    s.stats = {
-      battles: Math.max(0, Math.floor(isFiniteNum(st.battles) ? st.battles : 0)),
-      wins: Math.max(0, Math.floor(isFiniteNum(st.wins) ? st.wins : 0)),
-      coinsEarned: Math.max(0, Math.floor(isFiniteNum(st.coinsEarned) ? st.coinsEarned : 0)),
-      steps: Math.max(0, isFiniteNum(st.steps) ? st.steps : 0)
-    };
-    s.mainQuest = clamp(Math.floor(isFiniteNum(s.mainQuest) ? s.mainQuest : 0), 0, 4);
-    s.sideQuest = clamp(Math.floor(isFiniteNum(s.sideQuest) ? s.sideQuest : 0), 0, 3);
-    s.litPillars = clamp(Math.floor(isFiniteNum(s.litPillars) ? s.litPillars : 0), 0, 2);
-    s.completed = !!s.completed;
-    s.version = 1;
-
-    // konsistensi status cerita
-    if (s.defeated.serigala && s.mainQuest < 2) s.mainQuest = 2;
-    if (s.defeated.raja) { s.completed = true; s.mainQuest = 4; }
-    if (s.mainQuest >= 4) s.completed = true;
-    if (s.litPillars >= 2) { s.flags.brazier1 = true; s.flags.brazier2 = true; }
-    if (s.sideQuest >= 3 && s.keyItems.indexOf('moonflower') !== -1) {
-      s.keyItems = s.keyItems.filter(function (k) { return k !== 'moonflower'; });
-    }
-
-    if (!BF.maps[s.map]) s.map = 'village';
-    s.px = isFiniteNum(s.px) ? clamp(s.px, 20, BF.maps[s.map].w * T - 20) : base.px;
-    s.py = isFiniteNum(s.py) ? clamp(s.py, 20, BF.maps[s.map].h * T - 20) : base.py;
-    s.dir = [0, 1, 2, 3].indexOf(s.dir) !== -1 ? s.dir : 0;
-    s.playTime = isFiniteNum(s.playTime) && s.playTime >= 0 ? s.playTime : 0;
-    s.savedAt = isFiniteNum(s.savedAt) ? s.savedAt : null;
-    return s;
-  }
-
-  function readSave() {
-    try {
-      var raw = localStorage.getItem(BF.SAVE_KEY);
-      if (!raw) return null;
-      var s = JSON.parse(raw);
-      if (!s || !s.player || !s.map || !BF.maps[s.map]) return null;
-      return normalizeState(s);
-    } catch (e) { return null; }
-  }
-
-  function getBonuses() {
-    var b = { atk: 0, def: 0 };
-    if (!state) return b;
-    ['weapon', 'armor'].forEach(function (slot) {
-      var id = state.equipment[slot];
-      if (id && BF.ITEMS[id]) {
-        b.atk += BF.ITEMS[id].atk || 0;
-        b.def += BF.ITEMS[id].def || 0;
-      }
-    });
-    return b;
-  }
+  function readSave() { return BF.State.read(); }
 
   function saveGame(silent) {
     if (!state) return false;
-    state.savedAt = Date.now();
-    try {
-      localStorage.setItem(BF.SAVE_KEY, JSON.stringify(state));
-      refreshTitle();
-      if (!silent) showToast('Perjalanan tersimpan.', 'good');
-      return true;
-    } catch (e) {
+    var ok = BF.State.write(state);
+    if (!ok) {
       showToast('Gagal menyimpan di peramban ini.', 'warn');
       return false;
     }
+    refreshTitle();
+    if (!silent) showToast('Perjalanan tersimpan.', 'good');
+    return true;
   }
+
   function autosave() { saveGame(true); }
 
   function refreshTitle() {
@@ -274,28 +162,6 @@
     var btn = $('btn-continue'), meta = $('continue-meta');
     if (btn) btn.classList.toggle('hidden', !s);
     if (s && meta) meta.textContent = 'Lv. ' + s.player.lvl + ' • ' + (BF.maps[s.map] ? BF.maps[s.map].name : 'Lembah Fajar') + ' • ' + fmtTime(s.playTime);
-  }
-
-  function hasKey(id) { return !!state && state.keyItems.indexOf(id) !== -1; }
-  function giveKey(id) {
-    if (!state || !BF.KEY_ITEMS[id]) return;
-    if (!hasKey(id)) state.keyItems.push(id);
-  }
-  function removeKey(id) {
-    if (!state) return;
-    state.keyItems = state.keyItems.filter(function (k) { return k !== id; });
-  }
-  function addItem(id, n) {
-    if (!state || !BF.ITEMS[id]) return;
-    state.inventory[id] = Math.min(99, (state.inventory[id] || 0) + (n || 1));
-  }
-  function findObj(mapId, prop, value) {
-    var m = BF.maps[mapId];
-    if (!m) return null;
-    for (var i = 0; i < m.objects.length; i++) {
-      if (m.objects[i][prop] === value) return m.objects[i];
-    }
-    return null;
   }
 
   /* =========================================================
@@ -325,6 +191,15 @@
     return name;
   }
 
+  function updateHudLocation() {
+    if (!state) return;
+    var loc = currentLocationName();
+    if (loc !== locationCache) {
+      locationCache = loc;
+      $('hud-location-text').textContent = loc;
+    }
+  }
+
   function updateHUD() {
     if (!state) return;
     var p = state.player;
@@ -334,14 +209,12 @@
     $('hud-mp-fill').style.width = clamp(p.maxMp ? p.mp / p.maxMp * 100 : 0, 0, 100) + '%';
     $('hud-mp-text').textContent = p.mp + ' / ' + p.maxMp;
     $('hud-gold').textContent = p.gold;
-    var q = BF.MAIN_QUEST[state.mainQuest] || BF.MAIN_QUEST[0];
-    $('hud-quest-text').textContent = q.short;
-    $('hud-quest-step').textContent = Math.min(state.mainQuest + 1, 4) + ' / 4';
-    var loc = currentLocationName();
-    if (loc !== locationCache) {
-      locationCache = loc;
-      $('hud-location-text').textContent = loc;
+    var q = BF.Story.questView('main', state);
+    if (q) {
+      $('hud-quest-text').textContent = q.stage.summary;
+      $('hud-quest-step').textContent = q.progressLabel;
     }
+    updateHudLocation();
   }
 
   function updateSoundIcon() {
@@ -363,7 +236,8 @@
 
   function beginNewGame() {
     BF.Audio.unlock();
-    state = normalizeState(BF.INITIAL_STATE());
+    state = BF.State.create();
+    dialogueQueue = [];
     introIndex = 0;
     mode = 'intro';
     clearKeys();
@@ -433,7 +307,7 @@
     dialogLayer.classList.add('hidden');
     battleOverlay.classList.add('hidden');
     battleResult.classList.add('hidden');
-    dialogue = null; battleObj = null;
+    dialogue = null; dialogueQueue = []; battleObj = null;
     transitioning = false;
     encounterMeter = 0; distanceSinceBattle = 0; encounterGrace = 1.0; exitCooldown = 0.3;
     playerWalking = false; locationCache = '';
@@ -453,7 +327,7 @@
     closeAllModals();
     clearKeys();
     state = null;
-    dialogue = null; battleObj = null;
+    dialogue = null; dialogueQueue = []; battleObj = null;
     transitioning = false;
     playerWalking = false; locationCache = '';
     endingOverlay.classList.add('hidden');
@@ -493,7 +367,7 @@
     if (!dialogue) return;
     var line = dialogue.lines[dialogue.i];
     if (!line) { finishDialogue(); return; }
-    var sp = BF.DIALOGUE_HELPERS.speaker(line.who);
+    var sp = BF.Story.speaker(line.who);
     dialogName.textContent = sp.name;
     dialogRole.textContent = sp.role || '';
     dialogRole.style.display = sp.role ? '' : 'none';
@@ -560,7 +434,54 @@
     if (cb) {
       try { cb(); } catch (err) { if (window.console) console.error(err); }
     }
+    startNextQueuedDialogue();
     if (state) updateHUD();
+  }
+
+  function playDialogueKey(key) {
+    var res = BF.Story.resolveKey(key, state);
+    if (!res) return false;
+    startDialogue(res.lines, function () { runStoryEffects(res.effects); });
+    return true;
+  }
+
+  function startNextQueuedDialogue() {
+    if (dialogue || !dialogueQueue.length) return;
+    var key = dialogueQueue.shift();
+    playDialogueKey(key);
+  }
+
+  /**
+   * Tampilkan event presentasi hasil BF.Effects (toast/sfx) dan antre dialog
+   * lanjutan. Efek state sudah diterapkan oleh BF.Effects.
+   */
+  function showStoryEvents(events) {
+    var followUps = [];
+    (events || []).forEach(function (ev) {
+      if (!ev) return;
+      if (ev.type === 'toast') {
+        if (ev.delay > 0) setTimeout(function () { showToast(ev.text, ev.tone); }, ev.delay);
+        else showToast(ev.text, ev.tone);
+      } else if (ev.type === 'sfx') {
+        BF.Audio.sfx(ev.name);
+      } else if (ev.type === 'dialogue') {
+        followUps.push(ev.id);
+      }
+    });
+    return followUps;
+  }
+
+  /** Jalankan efek cerita lalu perbarui HUD/autosave dan antre dialog lanjutan. */
+  function runStoryEffects(effects) {
+    if (!effects || !effects.length) return;
+    var events = BF.Effects.apply(state, effects);
+    var followUps = showStoryEvents(events);
+    if (state) updateHUD();
+    saveGame(true);
+    if (followUps.length) {
+      dialogueQueue = dialogueQueue.concat(followUps);
+      startNextQueuedDialogue();
+    }
   }
 
   /* =========================================================
@@ -570,32 +491,23 @@
     if (!state || mode !== 'world' || transitioning) return null;
     var map = BF.maps[state.map];
     var best = null, bestD = 1e9;
-    var npcs = BF.NPCS;
+    var npcs = BF.NPCS || {};
     Object.keys(npcs).forEach(function (id) {
       var n = npcs[id];
       if (n.map !== state.map) return;
       var d = Math.hypot(n.x - state.px, n.y - state.py);
       if (d < 48 && d < bestD) {
         bestD = d;
-        best = { kind: 'npc', id: id, label: 'Bicara dengan ' + n.name };
+        best = { kind: 'npc', id: id, label: n.prompt || ('Bicara dengan ' + n.name) };
       }
     });
     (map.objects || []).forEach(function (o) {
-      var wx = o.x * T, wy = o.y * T;
-      var label = null;
-      if (o.type === 'sign') label = 'Baca papan nama';
-      else if (o.type === 'spring') label = 'Beristirahat di Mata Air Kunang';
-      else if (o.type === 'moonflower') {
-        if (!state.flags.moonflowerPicked) label = 'Ambil Bunga Kunang';
-      } else if (o.type === 'brazier' && o.id) {
-        label = state.flags[o.id] ? 'Periksa Percikan Fajar' : 'Nyalakan Percikan Fajar';
-      } else if (o.type === 'throne') label = 'Periksa singgasana';
-      if (!label) return;
-      var thresh = o.type === 'spring' ? 70 : 54;
-      var d = Math.hypot(wx - state.px, wy - state.py);
-      if (d < thresh && d < bestD) {
+      var res = BF.Story.resolveObject(o, state);
+      if (!res || !res.prompt) return;
+      var d = Math.hypot(o.x * T - state.px, o.y * T - state.py);
+      if (d < (res.range || 54) && d < bestD) {
         bestD = d;
-        best = { kind: 'object', obj: o, id: o.id || o.type, label: label };
+        best = { kind: 'object', obj: o, id: o.id || o.type, label: res.prompt };
       }
     });
     return best;
@@ -606,63 +518,24 @@
     var target = nearestTarget || getNearestInteraction();
     if (!target) return;
     if (target.kind === 'npc') { talkTo(target.id); return; }
-    useObject(target.obj);
+    performObjectInteraction(target.obj);
   }
 
-  function useObject(o) {
-    if (!o) return;
-    if (o.type === 'sign') {
-      if (o.id === 'villageSign') {
-        startDialogue([
-          D('narrator', 'Papan nama itu bertuliskan: “DESA LEMBAH FAJAR — Selamat datang, para penjelajah. Semoga lenteramu tetap menyala.”')
-        ]);
-      } else {
-        startDialogue([
-          D('narrator', 'Papan tua yang lapuk bertuliskan: “HUTAN KUNANG — Ikuti cahaya kunang. Jangan menyimpang dari jalan setelah senja.”')
-        ]);
-      }
-      BF.Audio.sfx('talk');
-    } else if (o.type === 'moonflower') {
-      pickMoonflower();
-    } else if (o.type === 'spring') {
-      restAtSpring();
-    } else if (o.type === 'brazier') {
-      touchBrazier(o);
-    } else if (o.type === 'throne') {
-      if (state.defeated.raja) {
-        startDialogue([D('narrator', 'Singgasana itu kini sunyi. Kabut yang dulu berpusar di sekelilingnya telah lenyap, digantikan udara pagi yang segar.')]);
-      } else {
-        startDialogue([D('narrator', 'Sebuah singgasana batu berdiri di ujung ruangan. Sisa-sisa kabut tipis masih menempel di sandarannya.')]);
-      }
-    }
+  function talkTo(id) {
+    var res = BF.Story.resolveNpc(id, state);
+    if (!res) return;
+    if (res.kind === 'shop') { openShop(res.shopId); return; }
+    startDialogue(res.lines, function () { runStoryEffects(res.effects); });
   }
 
-  function pickMoonflower() {
-    if (state.flags.moonflowerPicked) return;
-    var lines;
-    if (state.sideQuest === 1) {
-      lines = [
-        D('narrator', 'Nara memetik Bunga Kunang yang bersinar lembut. Kelopaknya terasa hangat di ujung jari.'),
-        D('nara', 'Ini pasti yang dicari Laras. Semoga bunga ini menghangatkan hati ayahnya.')
-      ];
-    } else {
-      lines = [
-        D('narrator', 'Nara memetik Bunga Kunang yang bersinar lembut. Kelopaknya terasa hangat di ujung jari.'),
-        D('nara', 'Bunga seindah ini... Mungkin Laras di desa tahu apa kegunaannya.')
-      ];
-    }
-    startDialogue(lines, function () {
-      state.flags.moonflowerPicked = true;
-      giveKey('moonflower');
-      if (state.sideQuest < 2) state.sideQuest = 2;
-      BF.Audio.sfx('item');
-      showToast('Bunga Kunang didapatkan! Kembalikan kepada Laras di desa.', 'good');
-      updateHUD();
-      autosave();
-    });
+  function performObjectInteraction(obj) {
+    var res = BF.Story.resolveObject(obj, state);
+    if (!res) return;
+    if (res.kind === 'rest') { restAtSpring(res.effects); return; }
+    startDialogue(res.lines, function () { runStoryEffects(res.effects); });
   }
 
-  function restAtSpring() {
+  function restAtSpring(effects) {
     if (transitioning) return;
     transitioning = true;
     hideInteractPrompt();
@@ -670,225 +543,13 @@
     var token = ++transitionToken;
     setTimeout(function () {
       if (!state || token !== transitionToken) return;
-      var p = state.player;
-      p.hp = p.maxHp;
-      p.mp = p.maxMp;
-      updateHUD();
-      autosave();
-      BF.Audio.sfx('heal');
-      showToast('Tenaga Nara pulih sepenuhnya di Mata Air Kunang.', 'good');
+      runStoryEffects(effects);
       screenFade.classList.remove('active');
       setTimeout(function () {
         if (token !== transitionToken) return;
         transitioning = false;
       }, 240);
     }, 260);
-  }
-
-  function touchBrazier(o) {
-    if (state.flags[o.id]) {
-      startDialogue([D('narrator', 'Percikan Fajar menyala hangat. Kabut di sekitarnya tidak berani mendekat.')]);
-      return;
-    }
-    var isFirst = o.id === 'brazier1';
-    var lines = [
-      D('narrator', (isFirst ? 'Percikan Fajar di sisi kiri' : 'Percikan Fajar di sisi kanan') + ' masih redup. Nara meletakkan tangannya di atas brazier, dan lentera di tasnya bergetar.'),
-      D('nara', 'Menyala, ya... untuk Lembah Fajar!')
-    ];
-    startDialogue(lines, function () {
-      if (!state.flags[o.id]) {
-        state.flags[o.id] = true;
-        state.litPillars = clamp(state.litPillars + 1, 0, 2);
-      }
-      BF.Audio.sfx('magic');
-      updateHUD();
-      if (state.litPillars >= 2) {
-        showToast('Kedua Percikan Fajar menyala! Gerbang kabut di utara tersibak.', 'good');
-        autosave();
-        startDialogue([
-          D('narrator', 'Dua Percikan Fajar menyala terang. Kabut di gerbang utara kuil tersibak perlahan, membuka jalan menuju ruang terdalam.'),
-          D('nara', 'Raja Bayang... Aku datang untuk mengembalikan cahaya Lembah Fajar.')
-        ]);
-      } else {
-        showToast('Percikan Fajar menyala! Satu lagi tersisa.', 'good');
-        autosave();
-      }
-    });
-  }
-
-  /* =========================================================
-     PERCAKAPAN NPC
-     ========================================================= */
-  function talkTo(id) {
-    if (id === 'ratna') { openShop(); return; }
-    if (id === 'arsa') { talkArsa(); return; }
-    if (id === 'laras') { talkLaras(); return; }
-    if (id === 'damar') { talkDamar(); return; }
-    if (id === 'wira') { talkWira(); return; }
-    if (id === 'jaya') { talkJaya(); return; }
-  }
-
-  function talkArsa() {
-    if (state.mainQuest === 0) {
-      startDialogue([
-        D('arsa', 'Nara! Syukurlah kau datang. Lihat ke utara — Bintang Fajar meredup, dan kabut kelabu mulai turun ke lembah.'),
-        D('arsa', 'Sumbernya di Kuil Embun. Kabut itu tumbuh dari luka lama di hati gunung, dan kini menjelma menjadi Raja Bayang.'),
-        D('nara', 'Aku sudah membawa lentera ibuku. Apa yang bisa kulakukan?'),
-        D('arsa', 'Ambillah Lentera Kunang ini. Cahayanya akan menuntunmu. Pergilah ke Hutan Kunang di sebelah timur desa.'),
-        D('arsa', 'Serigala Bayang menjaga jembatan menuju kuil. Kalahkan dia, lalu nyalakan dua Percikan Fajar di ruang utama kuil.'),
-        D('arsa', 'Setelah keduanya menyala, gerbang ruang terdalam akan terbuka. Di sanalah Raja Bayang menunggu. Ingat, cahaya kecilmu cukup untuk memulai.'),
-        D('nara', 'Aku akan berusaha, Penatua. Lembah Fajar harus bersinar lagi.')
-      ], function () {
-        state.mainQuest = 1;
-        giveKey('lamp');
-        addItem('potion', 1);
-        addItem('tea', 1);
-        BF.Audio.sfx('item');
-        showToast('Tugas utama diperbarui: Telusuri Hutan Kunang di sebelah timur desa.', 'good');
-        updateHUD();
-        autosave();
-      });
-      return;
-    }
-    if (state.mainQuest === 1) {
-      startDialogue([
-        D('arsa', 'Hutan Kunang berada di ujung timur desa. Serigala Bayang berkeliaran di lapangan dekat jembatan tua.'),
-        D('arsa', 'Latih dulu keberanianmu melawan penghuni hutan. Kalau tenagamu menipis, beristirahatlah di Mata Air Kunang di selatan hutan.'),
-        D('arsa', 'Dan ingat, Nara: bertahan bukan berarti menyerah. Kadang justru di situlah kekuatanmu kembali.')
-      ]);
-      return;
-    }
-    if (state.mainQuest === 2 && state.litPillars < 2) {
-      startDialogue([
-        D('arsa', 'Kau sudah melewati jembatan? Bagus sekali. Dua Percikan Fajar ada di ruang utama Kuil Embun, di kiri dan kanan.'),
-        D('arsa', 'Sentuh setiap brazier untuk menyalakannya. Setelah keduanya menyala, kabut di gerbang utara akan tersibak.'),
-        D('arsa', 'Kalau kau merasa belum cukup kuat, jangan sungkan melatih diri di hutan. Aku menunggu kabar baikmu.')
-      ]);
-      return;
-    }
-    if (state.mainQuest === 2) {
-      startDialogue([
-        D('arsa', 'Aku bisa merasakan cahaya Percikan Fajar sampai ke desa. Bagus, Nara!'),
-        D('arsa', 'Gerbang ruang terdalam sudah terbuka. Raja Bayang tidak akan menyerah begitu saja — jaga tenagamu dan jangan lupa bertahan.'),
-        D('arsa', 'Percayalah pada lentera itu. Percayalah pada dirimu.')
-      ]);
-      return;
-    }
-    startDialogue([
-      D('arsa', 'Lihatlah langit malam, Nara. Bintang Fajar kembali bersinar terang!'),
-      D('arsa', 'Seluruh Lembah Fajar berutang budi padamu. Beristirahatlah — dan kalau kau ingin berpetualang lagi, hutan dan kuil masih menyimpan banyak rahasia.'),
-      D('nara', 'Terima kasih, Penatua. Aku hanya melakukan apa yang bisa kulakukan.')
-    ]);
-  }
-
-  function talkLaras() {
-    if (state.sideQuest === 2) {
-      startDialogue([
-        D('laras', 'Nara! Itu... Bunga Kunang?! Kau benar-benar menemukannya!'),
-        D('nara', 'Aku menemukannya di barat daya Hutan Kunang, dekat tunggul tua. Bersinar seperti bintang kecil.'),
-        D('laras', 'Terima kasih! Aku akan menaruhnya di jendela supaya Ayah bisa melihatnya saat pulang nanti.'),
-        D('laras', 'Ini untukmu — tabunganku. Pakai untuk membeli perlengkapan di toko Ratna, ya!')
-      ], function () {
-        removeKey('moonflower');
-        state.sideQuest = 3;
-        state.player.gold += 40;
-        addItem('potion', 1);
-        BF.Audio.sfx('coin');
-        showToast('Tugas sampingan selesai! Hadiah: 40 koin & 1 Ramuan Fajar.', 'good');
-        updateHUD();
-        autosave();
-      });
-      return;
-    }
-    if (state.sideQuest === 3) {
-      startDialogue([
-        D('laras', 'Bunga itu bersinar sampai ke ujung jalan! Penatua bilang itu pertanda baik. Makasih ya, Nara!')
-      ]);
-      return;
-    }
-    if (state.sideQuest === 0) {
-      startDialogue([
-        D('laras', 'Nara! Kau mau ke Hutan Kunang, kan? Aku dengar di bagian barat daya hutan ada bunga yang bersinar di malam hari — namanya Bunga Kunang.'),
-        D('laras', 'Kalau kau melihatnya, boleh tidak kau ambilkan satu untukku? Ayah sedang sakit, dan katanya cahaya bunga itu bisa menghangatkan hati.'),
-        D('nara', 'Tentu. Kalau aku menemukannya, akan kubawa pulang untukmu.')
-      ], function () {
-        if (state.sideQuest === 0) state.sideQuest = 1;
-        showToast('Tugas sampingan baru: cari Bunga Kunang di barat daya Hutan Kunang.', 'good');
-        updateHUD();
-        autosave();
-      });
-      return;
-    }
-    startDialogue([
-      D('laras', 'Bunga Kunang katanya tumbuh di dekat tunggul tua, di bagian barat daya hutan. Hati-hati, ya, banyak kabut di sana!'),
-      D('laras', 'Oh iya, Penatua Arsa sedang mencarimu di alun-alun.')
-    ]);
-  }
-
-  function talkDamar() {
-    if (state.mainQuest === 0) {
-      startDialogue([
-        D('damar', 'Hutan Kunang itu bukan tempat main-main, Nak. Kabut di dalamnya bisa membuat siapa pun tersesat.'),
-        D('damar', 'Kalau kau belum bicara dengan Penatua Arsa, sebaiknya ke sana dulu. Dia menunggumu di alun-alun.')
-      ]);
-    } else if (state.mainQuest === 1) {
-      startDialogue([
-        D('damar', 'Aku mendengar auman dari arah jembatan tua tadi malam. Itu pasti Serigala Bayang.'),
-        D('damar', 'Jangan biarkan dia menyerang terus. Kalau nyalimu belum cukup, kembali dan berlatihlah dulu.')
-      ]);
-    } else if (state.mainQuest >= 4) {
-      startDialogue([
-        D('damar', 'Gapura ini kembali ramai oleh kabar baik. Terima kasih, Nara. Kau membuat penjagaan ini terasa sia-sia... dalam arti yang baik!'),
-        D('damar', 'Hah! Maksudku, aku jadi tak perlu khawatir lagi.')
-      ]);
-    } else {
-      startDialogue([
-        D('damar', 'Raja Bayang... Aku berharap tak pernah melihatnya bangkit. Tapi kalau kau berani, aku percaya padamu.'),
-        D('damar', 'Gapura ini akan selalu terbuka untukmu, Nara.')
-      ]);
-    }
-  }
-
-  function talkWira() {
-    if (state.mainQuest >= 4) {
-      startDialogue([
-        D('wira', 'Wortel-wortelku tumbuh subur lagi! Ambil saja... eh, tapi aku belum sempat memetiknya. Lain kali, ya!')
-      ]);
-    } else if (state.mainQuest >= 2) {
-      startDialogue([
-        D('wira', 'Wah, kabut mulai berkurang di ujung timur! Kau yang melakukan itu, Nak Nara?'),
-        D('wira', 'Kalau kau ke kuil nanti, titip salam untuk Bintang Fajar, ya. Dia sudah lama menjaga kita.')
-      ]);
-    } else {
-      startDialogue([
-        D('wira', 'Kabut malam membuat wortel-wortelku kedinginan. Untung ada lentera Ratna yang selalu menyala.'),
-        D('wira', 'Kalau kau ke kuil nanti, titip salam untuk Bintang Fajar, ya.')
-      ]);
-    }
-  }
-
-  function talkJaya() {
-    if (state.mainQuest === 0) {
-      startDialogue([
-        D('jaya', 'Kau masih sangat muda untuk masuk sejauh ini. Temui Penatua Arsa di desa dulu, ya. Dia pasti tahu apa yang harus dilakukan.')
-      ]);
-    } else if (state.mainQuest >= 4) {
-      startDialogue([
-        D('jaya', 'Kabut sudah pergi. Aku akhirnya bisa melihat bintang-bintang lagi dari sini. Terima kasih, penjaga lentera.')
-      ]);
-    } else if (state.mainQuest === 1) {
-      startDialogue([
-        D('jaya', 'Ssst... pelan-pelan. Nama saya Jaya. Saya pengelana yang memilih berhenti di hutan ini.'),
-        D('jaya', 'Serigala Bayang menjaga jembatan di sebelah timur. Dia kuat, tapi bukan tak terkalahkan.'),
-        D('jaya', 'Dengarkan ini: saat dia menerjang, pakai “Bertahan” untuk meredam serangan dan memulihkan MP. Lalu balas dengan “Sinar”.'),
-        D('jaya', 'Kalau tenagamu menipis, beristirahatlah di Mata Air Kunang di selatan. Airnya menghapus lelah dan kabut yang menempel.')
-      ]);
-    } else {
-      startDialogue([
-        D('jaya', 'Jembatan di timur sekarang terbuka. Kuil Embun sudah menunggumu... tapi hati-hati, kabutnya lebih pekat dari yang di sini.'),
-        D('jaya', 'Jangan lupa menyalakan kedua Percikan Fajar sebelum menantang Raja Bayang.')
-      ]);
-    }
   }
 
   /* =========================================================
@@ -931,16 +592,24 @@
     else if (activeTab === 'save') renderSaveTab();
   }
 
+  function equipmentText(item, fallbackName) {
+    if (!item) return fallbackName;
+    var bits = [];
+    if (U.isObject(item.modifiers)) {
+      Object.keys(item.modifiers).forEach(function (key) {
+        if (U.isFiniteNum(item.modifiers[key])) {
+          bits.push(key.toUpperCase() + ' ' + (item.modifiers[key] >= 0 ? '+' : '') + item.modifiers[key]);
+        }
+      });
+    }
+    return item.name + (bits.length ? ' (' + bits.join(', ') + ')' : '');
+  }
+
   function renderBagTab() {
     var p = state.player;
-    var bonus = getBonuses();
-    var next = p.lvl >= 10 ? null : BF.xpToNext(p.lvl);
-    var weapon = state.equipment.weapon ? BF.ITEMS[state.equipment.weapon] : null;
-    var armor = state.equipment.armor ? BF.ITEMS[state.equipment.armor] : null;
-    var itemIds = [];
-    BF.CONSUMABLE_ORDER.concat(['stick', 'cloak']).forEach(function (id) {
-      if ((state.inventory[id] || 0) > 0) itemIds.push(id);
-    });
+    var bonus = BF.Inventory.bonuses(state);
+    var next = p.lvl >= BF.LEVEL_UP.maxLevel ? null : BF.xpToNext(p.lvl);
+    var itemIds = BF.Inventory.bagItemIds(state);
     var keyHtml = '';
     if (state.keyItems.length) {
       keyHtml = '<div class="key-items">' + state.keyItems.map(function (id) {
@@ -955,18 +624,20 @@
       itemsHtml = '<div class="bag-stack">' + itemIds.map(function (id) {
         var it = BF.ITEMS[id];
         var count = state.inventory[id] || 0;
-        var disabled = false;
-        if (it.equipment) disabled = false;
-        else if (it.heal && p.hp >= p.maxHp) disabled = true;
-        else if (it.mp && p.mp >= p.maxMp) disabled = true;
+        var disabled = !BF.Inventory.canUse(state, id, 'menu').ok;
         return '<div class="item-row">' +
           '<span class="item-icon">' + iconSvg(it.icon) + '</span>' +
           '<div class="item-info"><div class="item-name">' + it.name + '</div><div class="item-desc">' + it.desc + '</div></div>' +
           '<span class="item-count">×' + count + '</span>' +
-          '<button class="btn-tiny" type="button" data-use-item="' + id + '"' + (disabled ? ' disabled' : '') + '>' + (it.equipment ? 'Pakai' : 'Gunakan') + '</button>' +
+          '<button class="btn-tiny" type="button" data-use-item="' + id + '"' + (disabled ? ' disabled' : '') + '>' + (it.category === 'equipment' ? 'Pakai' : 'Gunakan') + '</button>' +
           '</div>';
       }).join('') + '</div>';
     }
+    var equipmentHtml = Object.keys(BF.EQUIPMENT_SLOTS).map(function (slot) {
+      var slotDef = BF.EQUIPMENT_SLOTS[slot];
+      var item = state.equipment[slot] ? BF.ITEMS[state.equipment[slot]] : null;
+      return '<div class="equip-row">' + iconSvg(slotDef.icon) + '<div><small>' + slotDef.label + '</small><b>' + equipmentText(item, slotDef.emptyName) + '</b></div></div>';
+    }).join('');
 
     menuBody.innerHTML =
       '<div class="bag-layout">' +
@@ -984,10 +655,7 @@
             '<div class="stat-box"><small>DEF</small><b>' + p.def + (bonus.def ? ' + ' + bonus.def : '') + '</b></div>' +
             '<div class="stat-box"><small>EXP</small><b>' + (next === null ? 'MAX' : p.xp + ' / ' + next) + '</b></div>' +
           '</div>' +
-          '<div class="equip-list">' +
-            '<div class="equip-row">' + iconSvg('#i-stick') + '<div><small>Senjata</small><b>' + (weapon ? weapon.name + ' (ATK +' + weapon.atk + ')' : 'Tongkat Kayu Sederhana') + '</b></div></div>' +
-            '<div class="equip-row">' + iconSvg('#i-armor') + '<div><small>Zirah</small><b>' + (armor ? armor.name + ' (DEF +' + armor.def + ')' : 'Jubah Penjaga Lama') + '</b></div></div>' +
-          '</div>' +
+          '<div class="equip-list">' + equipmentHtml + '</div>' +
           (keyHtml ? '<div class="panel-title" style="margin-top:0.9em">Benda Penting</div>' + keyHtml : '') +
         '</div>' +
         '<div>' +
@@ -1020,87 +688,70 @@
 
   function useItemFromMenu(id) {
     if (!state || mode !== 'menu') return;
-    var it = BF.ITEMS[id];
-    if (!it || !(state.inventory[id] > 0)) return;
-    var p = state.player;
-    if (it.equipment) {
-      var slot = it.slot;
-      var old = state.equipment[slot];
-      state.equipment[slot] = id;
-      state.inventory[id]--;
-      if (state.inventory[id] <= 0) delete state.inventory[id];
-      if (old) addItem(old, 1);
+    var res = BF.Inventory.use(state, id, 'menu');
+    if (!res.ok) {
+      if (res.reason === 'hp-full') { showToast('HP Nara sudah penuh.', 'warn'); BF.Audio.sfx('error'); }
+      else if (res.reason === 'mp-full') { showToast('MP Nara sudah penuh.', 'warn'); BF.Audio.sfx('error'); }
+      return;
+    }
+    if (res.kind === 'equipment') {
       BF.Audio.sfx('confirm');
-      showToast(it.name + ' dipakai.', 'good');
+      showToast(res.item.name + ' dipakai.', 'good');
     } else {
-      if (it.heal && p.hp >= p.maxHp) { showToast('HP Nara sudah penuh.', 'warn'); BF.Audio.sfx('error'); return; }
-      if (it.mp && p.mp >= p.maxMp) { showToast('MP Nara sudah penuh.', 'warn'); BF.Audio.sfx('error'); return; }
-      state.inventory[id]--;
-      if (state.inventory[id] <= 0) delete state.inventory[id];
-      if (it.heal) p.hp = Math.min(p.maxHp, p.hp + it.heal);
-      if (it.mp) p.mp = Math.min(p.maxMp, p.mp + it.mp);
-      BF.Audio.sfx(it.heal ? 'heal' : 'item');
-      showToast(it.name + ' digunakan.', 'good');
+      BF.Audio.sfx(res.hp > 0 ? 'heal' : 'item');
+      showToast(res.item.name + ' digunakan.', 'good');
     }
     updateHUD();
     renderMenu();
     autosave();
   }
 
+  function questStepsHtml(view) {
+    return view.steps.map(function (step, i) {
+      var cls = step.done ? 'done' : (i === view.activeStepIndex ? 'active' : '');
+      var dot = step.done ? '✓' : (i + 1);
+      return '<div class="q-step ' + cls + '"><span class="q-dot">' + dot + '</span><span>' + step.text + '</span></div>';
+    }).join('');
+  }
+
+  function questBadgeHtml(view) {
+    return '<span class="quest-badge' + (view.activeStepIndex === -1 ? ' done' : '') + '">' + view.badge + '</span>';
+  }
+
   function renderQuestTab() {
-    var steps = [
-      { text: 'Temui Penatua Arsa di alun-alun desa.', done: state.mainQuest >= 1 },
-      { text: 'Kalahkan Serigala Bayang di Hutan Kunang.', done: state.mainQuest >= 2 },
-      { text: 'Nyalakan dua Percikan Fajar di Kuil Embun. (' + state.litPillars + ' / 2)', done: state.litPillars >= 2 },
-      { text: 'Hadapi Raja Bayang di ruang terdalam kuil.', done: state.mainQuest >= 4 }
-    ];
-    var activeIdx = -1;
-    steps.forEach(function (s, i) { if (!s.done && activeIdx === -1) activeIdx = i; });
-    var mainHtml = steps.map(function (s, i) {
-      var cls = s.done ? 'done' : (i === activeIdx ? 'active' : '');
-      var dot = s.done ? '✓' : (i + 1);
-      return '<div class="q-step ' + cls + '"><span class="q-dot">' + dot + '</span><span>' + s.text + '</span></div>';
-    }).join('');
-    var mainBadge = activeIdx === -1 ? '<span class="quest-badge done">SELESAI</span>' : '<span class="quest-badge">LANGKAH ' + (activeIdx + 1) + ' / 4</span>';
-
-    var s2 = state.sideQuest;
-    var sSteps = [
-      { text: 'Bicara dengan Laras di dekat sumur alun-alun.', done: s2 >= 1 },
-      { text: 'Cari Bunga Kunang di barat daya Hutan Kunang.', done: s2 >= 2 },
-      { text: 'Kembalikan Bunga Kunang kepada Laras.', done: s2 >= 3 }
-    ];
-    var sideTitle = s2 === 0 ? 'Bunga untuk Laras' : BF.SIDE_QUEST[s2].title;
-    var sActive = -1;
-    sSteps.forEach(function (s, i) { if (!s.done && sActive === -1) sActive = i; });
-    var sideBadge = sActive === -1 ? '<span class="quest-badge done">SELESAI</span>' : '<span class="quest-badge">OPSIONAL</span>';
-    var sideHtml = sSteps.map(function (s, i) {
-      var cls = s.done ? 'done' : (i === sActive ? 'active' : '');
-      var dot = s.done ? '✓' : (i + 1);
-      return '<div class="q-step ' + cls + '"><span class="q-dot">' + dot + '</span><span>' + s.text + '</span></div>';
-    }).join('');
-
-    var tipIdx = state.mainQuest >= 4 ? 4 : clamp(state.mainQuest, 0, 4);
+    var main = BF.Story.questView('main', state);
+    var side = BF.Story.questView('side', state);
+    if (!main || !side) return;
     menuBody.innerHTML =
       '<div class="quest-panel">' +
         '<div class="quest-block">' +
-          '<div class="quest-block-head"><div><span class="panel-title">TUGAS UTAMA</span><h3>' + BF.MAIN_QUEST[state.mainQuest].title + '</h3></div>' + mainBadge + '</div>' +
-          mainHtml +
-          '<p class="quest-tip"><b>Petunjuk:</b> ' + BF.QUEST_TIPS[tipIdx] + '</p>' +
+          '<div class="quest-block-head"><div><span class="panel-title">TUGAS UTAMA</span><h3>' + main.title + '</h3></div>' + questBadgeHtml(main) + '</div>' +
+          questStepsHtml(main) +
+          '<p class="quest-tip"><b>Petunjuk:</b> ' + main.tip + '</p>' +
         '</div>' +
         '<div class="quest-block side">' +
-          '<div class="quest-block-head"><div><span class="panel-title">TUGAS SAMPINGAN · OPSIONAL</span><h3>' + sideTitle + '</h3></div>' + sideBadge + '</div>' +
-          sideHtml +
-          '<p class="quest-tip">Membantu warga tidak wajib untuk menyelesaikan cerita, tetapi hadiahnya sangat berguna untuk perjalananmu.</p>' +
+          '<div class="quest-block-head"><div><span class="panel-title">TUGAS SAMPINGAN · OPSIONAL</span><h3>' + side.title + '</h3></div>' + questBadgeHtml(side) + '</div>' +
+          questStepsHtml(side) +
+          '<p class="quest-tip">' + side.note + '</p>' +
         '</div>' +
       '</div>';
   }
 
   function renderGuideTab() {
+    var quickId = BF.Inventory.quickBattleItem();
+    var quick = quickId ? BF.ITEMS[quickId] : null;
+    var quickHeal = 0;
+    if (quick && quick.use) {
+      quick.use.effects.forEach(function (effect) {
+        if (effect.type === 'restore' && U.isFiniteNum(effect.hp)) quickHeal = effect.hp;
+      });
+    }
+    var fleeChance = Math.round((BF.FORMULA.fleeChance || 0) * 100);
     menuBody.innerHTML =
       '<div class="guide-grid">' +
         '<div class="guide-card"><h3>' + iconSvg('#i-wind') + 'Bergerak & Berinteraksi</h3><p>Gunakan <b>W A S D</b> atau tombol panah untuk berjalan. Tekan <b>E</b>, <b>Spasi</b>, atau <b>Enter</b> untuk berbicara, memeriksa, dan menyalakan Percikan Fajar. Di layar sentuh, gunakan tombol arah dan tombol <b>A</b>.</p></div>' +
-        '<div class="guide-card"><h3>' + iconSvg('#i-sword') + 'Pertarungan Giliran</h3><p><b>1 Serang</b> memakai tongkat. <b>2 Sinar</b> (7 MP) memberi damage besar. <b>3 Ramuan</b> memulihkan 35 HP. <b>4 Doa</b> (7 MP) memulihkan HP dan meredam serangan berikutnya. <b>5 Bertahan</b> meredam serangan & menambah 6 MP. <b>6 Kabur</b> (70%, tidak berlaku untuk bos).</p></div>' +
-        '<div class="guide-card"><h3>' + iconSvg('#i-star') + 'Tumbuh & Berkembang</h3><p>Setiap kemenangan memberi EXP dan koin. Naik level menambah max HP, MP, ATK, dan DEF. Beli perlengkapan di Toko Ratna, lalu pasang lewat <b>Jurnal › Tas</b>. Kemajuanmu tersimpan otomatis setelah peristiwa penting.</p></div>' +
+        '<div class="guide-card"><h3>' + iconSvg('#i-sword') + 'Pertarungan Giliran</h3><p><b>1 Serang</b> memakai tongkat. <b>2 Sinar</b> (' + BF.SKILL_COST.sinar + ' MP) memberi damage besar. <b>3 ' + (quick ? quick.name : 'Ramuan') + '</b> memulihkan ' + quickHeal + ' HP. <b>4 Doa</b> (' + BF.SKILL_COST.doa + ' MP) memulihkan HP dan meredam serangan berikutnya. <b>5 Bertahan</b> meredam serangan & menambah ' + BF.FORMULA.guardMp + ' MP. <b>6 Kabur</b> (' + fleeChance + '%, tidak berlaku untuk bos).</p></div>' +
+        '<div class="guide-card"><h3>' + iconSvg('#i-star') + 'Tumbuh & Berkembang</h3><p>Setiap kemenangan memberi EXP dan koin. Naik level menambah ' + BF.LEVEL_UP.maxHp + ' Max HP, ' + BF.LEVEL_UP.maxMp + ' Max MP, ' + BF.LEVEL_UP.atk + ' ATK, dan ' + BF.LEVEL_UP.def + ' DEF. Beli perlengkapan di Toko Ratna, lalu pasang lewat <b>Jurnal › Tas</b>. Kemajuanmu tersimpan otomatis setelah peristiwa penting.</p></div>' +
         '<div class="guide-card"><h3>' + iconSvg('#i-key') + 'Rahasia Lembah</h3><p><b>Mata Air Kunang</b> di selatan hutan memulihkan HP & MP penuh. <b>Bunga Kunang</b> tumbuh di barat daya hutan, dekat tunggul tua. Monster di Hutan Kunang dan Kuil Embun cocok untuk menambah level sebelum menghadapi bos.</p></div>' +
       '</div>';
   }
@@ -1135,7 +786,7 @@
         } else if (act === 'delete') {
           if (!readSave()) return;
           openConfirm('Hapus simpanan?', 'Simpanan di peramban ini akan dihapus permanen. Perjalanan yang sedang berjalan tetap bisa kau lanjutkan sampai ditutup.', 'Hapus', function () {
-            try { localStorage.removeItem(BF.SAVE_KEY); } catch (e) { /* abaikan */ }
+            BF.State.remove();
             BF.Audio.sfx('close');
             showToast('Simpanan dihapus.', 'warn');
             refreshTitle();
@@ -1154,12 +805,16 @@
   /* =========================================================
      TOKO
      ========================================================= */
-  function openShop() {
+  function openShop(shopId) {
     if (mode !== 'world') return;
+    var shop = BF.Inventory.shop(shopId);
+    if (!shop) return;
+    activeShop = shopId;
     clearKeys();
     playerWalking = false;
     hideInteractPrompt();
     mode = 'shop';
+    if (shopTitle) shopTitle.textContent = shop.name || 'Toko';
     shopOverlay.classList.remove('hidden');
     renderShop();
     BF.Audio.sfx('open');
@@ -1168,6 +823,7 @@
   function closeShop() {
     if (mode !== 'shop') return;
     shopOverlay.classList.add('hidden');
+    activeShop = null;
     mode = 'world';
     clearKeys();
     BF.Audio.sfx('close');
@@ -1177,8 +833,11 @@
 
   function renderShop() {
     var p = state.player;
+    var shop = BF.Inventory.shop(activeShop);
+    if (!shop) return;
+    if (shopTitle) shopTitle.textContent = shop.name || 'Toko';
     shopGold.textContent = p.gold;
-    shopList.innerHTML = BF.SHOP_ORDER.map(function (id) {
+    shopList.innerHTML = BF.Inventory.shopItemIds(activeShop).map(function (id) {
       var it = BF.ITEMS[id];
       var owned = state.inventory[id] || 0;
       var afford = p.gold >= it.price;
@@ -1198,15 +857,15 @@
   }
 
   function buyItem(id) {
-    if (!state || mode !== 'shop') return;
-    var it = BF.ITEMS[id];
-    if (!it || !it.price) return;
-    var p = state.player;
-    if (p.gold < it.price) { showToast('Koinmu belum cukup.', 'warn'); BF.Audio.sfx('error'); return; }
-    p.gold -= it.price;
-    addItem(id, 1);
+    if (!state || mode !== 'shop' || !activeShop) return;
+    var res = BF.Inventory.buy(state, activeShop, id);
+    if (!res.ok) {
+      if (res.reason === 'gold') { showToast('Koinmu belum cukup.', 'warn'); BF.Audio.sfx('error'); }
+      return;
+    }
+    var it = res.item;
     BF.Audio.sfx('coin');
-    showToast(it.name + ' dibeli!' + (it.equipment ? ' Pasang lewat Jurnal › Tas.' : ''), 'good');
+    showToast(it.name + ' dibeli!' + (it.category === 'equipment' ? ' Pasang lewat Jurnal › Tas.' : ''), 'good');
     renderShop();
     updateHUD();
     autosave();
@@ -1263,7 +922,7 @@
   }
 
   /* =========================================================
-     PERTARUNGAN
+     PERTARUNGAN (presentasi; aturan ada di BF.Battle)
      ========================================================= */
   function setBattleLog(text) {
     if (!battleLogText) return;
@@ -1275,7 +934,45 @@
     }
   }
 
-  var ENEMY_SCALE = { semak: 4.9, kunang: 4.4, serigala: 4.1, penjaga: 4.4, raja: 3.7 };
+  function battleHintText(action) {
+    var values = {
+      cost: action.cost ? (BF.SKILL_COST[action.cost] || 0) : 0,
+      qty: 0,
+      fleeChance: Math.round((BF.FORMULA.fleeChance || 0) * 100)
+    };
+    if (action.quickItem) {
+      var quickId = BF.Inventory.quickBattleItem();
+      values.qty = quickId ? BF.Inventory.count(state, quickId) : 0;
+    }
+    return String(action.hint || '').replace(/\{(\w+)\}/g, function (token, key) {
+      return values[key] === undefined ? token : String(values[key]);
+    });
+  }
+
+  function renderBattleCommands() {
+    battleCommand.innerHTML = '';
+    battleButtons = Object.create(null);
+    battleHints = Object.create(null);
+    BF.BATTLE_ACTIONS.forEach(function (action) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'command-btn' + (action.className ? ' ' + action.className : '');
+      btn.dataset.action = action.id;
+      btn.innerHTML = '<span class="cmd-icon">' + iconSvg(action.icon) + '</span>' +
+        '<span class="cmd-copy"><strong>' + action.label + '</strong><small data-action-hint></small></span>';
+      battleCommand.appendChild(btn);
+      battleButtons[action.id] = btn;
+      battleHints[action.id] = btn.querySelector('[data-action-hint]');
+    });
+  }
+
+  function buildBattleKeyMap() {
+    battleKeyActions = Object.create(null);
+    BF.BATTLE_ACTIONS.forEach(function (action) {
+      if (action.key) battleKeyActions[action.key] = action.id;
+      if (action.numpad) battleKeyActions[action.numpad] = action.id;
+    });
+  }
 
   function startBattle(enemyId, opts) {
     if (!state || battleObj) return;
@@ -1284,30 +981,9 @@
     clearKeys();
     playerWalking = false;
     hideInteractPrompt();
+    battleObj = BF.Battle.create(state, enemyId, opts);
+    if (!battleObj) return;
     mode = 'battle';
-    var bonus = getBonuses();
-    battleObj = {
-      enemyId: enemyId,
-      def: def,
-      enemy: { hp: def.maxHp, maxHp: def.maxHp, atk: def.atk, def: def.def, turns: 0, phase2: false, enraged: false },
-      playerAtk: state.player.atk + bonus.atk,
-      playerDef: state.player.def + bonus.def,
-      enemyScale: ENEMY_SCALE[def.sprite] || 4.4,
-      busy: true,
-      over: false,
-      enemyActing: false,
-      guard: false,
-      prayer: false,
-      pendingLine: null,
-      popups: [],
-      fx: { enemyFlash: 0, enemyShake: 0, playerFlash: 0, shake: 0 },
-      deadAt: 0,
-      outcome: null,
-      rewardInfo: null,
-      resultShown: false,
-      opts: opts || {}
-    };
-    state.stats.battles++;
     battleOverlay.classList.remove('hidden');
     battleResult.classList.add('hidden');
     enemyName.textContent = def.name;
@@ -1341,19 +1017,14 @@
     battleHpText.textContent = Math.max(0, p.hp) + ' / ' + p.maxHp;
     battleMpFill.style.width = clamp(p.maxMp ? p.mp / p.maxMp * 100 : 0, 0, 100) + '%';
     battleMpText.textContent = Math.max(0, p.mp) + ' / ' + p.maxMp;
-    ramuanCount.textContent = '×' + (state.inventory.potion || 0);
-    sinarCost.textContent = BF.SKILL_COST.sinar;
-    doaCost.textContent = BF.SKILL_COST.doa;
-    var locked = !!(b.busy || b.over);
-    battleCommand.classList.toggle('locked', locked);
-    battleCommand.querySelectorAll('.command-btn').forEach(function (btn) {
-      var act = btn.dataset.action;
-      var dis = locked;
-      if (act === 'sinar' && p.mp < BF.SKILL_COST.sinar) dis = true;
-      if (act === 'doa' && p.mp < BF.SKILL_COST.doa) dis = true;
-      if (act === 'item' && !(state.inventory.potion > 0)) dis = true;
-      btn.disabled = dis;
+
+    BF.BATTLE_ACTIONS.forEach(function (action) {
+      var hint = battleHints[action.id];
+      if (hint) hint.textContent = battleHintText(action);
+      var btn = battleButtons[action.id];
+      if (btn) btn.disabled = !BF.Battle.canAct(state, b, action.id).ok;
     });
+    battleCommand.classList.toggle('locked', !!(b.busy || b.over));
     turnBadge.classList.toggle('enemy', !!b.enemyActing);
     if (b.over) {
       turnText.textContent = e.hp <= 0 ? 'Kemenangan!' : (b.outcome === 'defeat' ? 'Nara Tumbang' : 'Selesai');
@@ -1362,219 +1033,81 @@
     }
   }
 
-  var LOOT_TABLE = {
-    semak: [{ id: 'potion', chance: 0.3, label: 'Ramuan Fajar' }],
-    kunang: [{ id: 'tea', chance: 0.34, label: 'Teh Hangat' }],
-    penjaga: [{ id: 'hipotion', chance: 0.24, label: 'Ramuan Besar' }, { id: 'tea', chance: 0.24, label: 'Teh Hangat' }],
-    serigala: [{ id: 'potion', chance: 0.7, label: 'Ramuan Fajar' }]
-  };
-
-  function addPopupAt(b, text, x, y, color, size, life) {
-    BF.Scenes.addPopup(b, text, x, y, color, size, life);
+  function applyBattlePresentation(result) {
+    if (!result) return;
+    if (result.log) setBattleLog(result.log);
+    (result.sfx || []).forEach(function (name) { BF.Audio.sfx(name); });
+    (result.popups || []).forEach(function (p) {
+      BF.Scenes.addPopup(battleObj, p.text, p.x, p.y, p.color, p.size, p.life);
+    });
   }
 
-  function playerAttackCalc(b, mult, flat, variance) {
-    var e = b.enemy;
-    var raw = b.playerAtk * (mult || 1) + (flat || 0) - e.def * 0.62;
-    return Math.max(1, Math.round(raw * (variance || 1)));
-  }
-
-  function checkEnemyPhase(b) {
-    var e = b.enemy, def = b.def;
-    if (e.hp <= 0) return;
-    var ratio = e.hp / e.maxHp;
-    if (def.enrageAt && !e.enraged && ratio <= def.enrageAt) {
-      e.enraged = true;
-      e.atk += def.enrageBonus || 2;
-      b.pendingLine = def.enrageLine || (def.name + ' mengamuk!');
-      BF.Audio.sfx('guard');
-      addPopupAt(b, 'MENGAMUK!', 330, 96, '#ffb38a', 24, 1200);
-    }
-    if (def.phase2At && !e.phase2 && ratio <= def.phase2At) {
-      e.phase2 = true;
-      e.atk += def.phase2Bonus || 3;
-      b.pendingLine = def.phase2Line || (def.name + ' berubah menjadi wujud yang lebih menakutkan!');
-      b.fx.enemyFlash = 1;
-      b.fx.shake = 0.6;
-      BF.Audio.sfx('guard');
-      addPopupAt(b, 'FASE KEDUA', 330, 92, '#ffc27a', 26, 1300);
+  function scheduleBattleNext(b, next) {
+    if (!next) return;
+    if (next.type === 'enemy') {
+      setTimeout(function () {
+        if (battleObj === b && !b.over) enemyTurn();
+      }, next.delay || 700);
+    } else if (next.type === 'victory') {
+      setTimeout(function () {
+        if (battleObj === b && !b.over) winBattle(b);
+      }, next.delay || 560);
+    } else if (next.type === 'flee') {
+      setTimeout(function () {
+        if (battleObj === b) fleeBattle(b);
+      }, next.delay || 760);
     }
   }
 
-  function battleAction(action) {
+  function battleAction(actionId) {
     var b = battleObj;
-    if (!b || b.over || b.busy || mode !== 'battle') return;
-    var p = state.player, e = b.enemy, def = b.def;
-    if (action === 'attack') {
-      b.busy = true;
-      b.enemyActing = false;
-      updateBattleUI();
-      var crit = Math.random() < 0.12;
-      var dmg = playerAttackCalc(b, 1, 0, (0.92 + Math.random() * 0.16) * (crit ? 1.5 : 1));
-      b.fx.enemyFlash = 1;
-      b.fx.enemyShake = 1;
-      b.fx.shake = crit ? 0.7 : 0.35;
-      BF.Audio.sfx(crit ? 'crit' : 'hit');
-      setBattleLog(crit ? 'Tepat sasaran! Ayunan tongkat Nara menghasilkan serangan kritis!' : 'Nara mengayunkan tongkatnya!');
-      addPopupAt(b, (crit ? 'Kritis! ' : '') + '-' + dmg, 330, 150, crit ? '#ffd05a' : '#fff0c0', crit ? 28 : 24, 950);
-      e.hp = Math.max(0, e.hp - dmg);
-      checkEnemyPhase(b);
-      updateBattleUI();
-      if (e.hp <= 0) {
-        setTimeout(function () { if (battleObj === b) winBattle(b); }, 560);
-      } else {
-        setTimeout(function () { if (battleObj === b) enemyTurn(b); }, 760);
-      }
-    } else if (action === 'sinar') {
-      var cost = BF.SKILL_COST.sinar;
-      if (p.mp < cost) { setBattleLog('MP tidak cukup untuk melepaskan Sinar.'); BF.Audio.sfx('error'); return; }
-      b.busy = true; b.enemyActing = false; p.mp -= cost;
-      updateBattleUI();
-      var ds = playerAttackCalc(b, F.sinarPower, F.sinarFlat, 0.95 + Math.random() * 0.1);
-      b.fx.enemyFlash = 1; b.fx.shake = 0.55;
-      BF.Audio.sfx('magic');
-      setBattleLog('Nara mengangkat lentera. Sinar Fajar menyambar musuh!');
-      addPopupAt(b, '-' + ds, 330, 146, '#ffe27e', 30, 1050);
-      e.hp = Math.max(0, e.hp - ds);
-      checkEnemyPhase(b);
-      updateBattleUI();
-      if (e.hp <= 0) {
-        setTimeout(function () { if (battleObj === b) winBattle(b); }, 560);
-      } else {
-        setTimeout(function () { if (battleObj === b) enemyTurn(b); }, 760);
-      }
-    } else if (action === 'item') {
-      if (!(state.inventory.potion > 0)) { setBattleLog('Ramuan Fajar sudah habis!'); BF.Audio.sfx('error'); return; }
-      if (p.hp >= p.maxHp) { setBattleLog('HP Nara masih penuh. Simpan ramuannya untuk nanti.'); BF.Audio.sfx('error'); return; }
-      b.busy = true; b.enemyActing = false;
-      state.inventory.potion--;
-      if (state.inventory.potion <= 0) delete state.inventory.potion;
-      var heal = Math.min(BF.ITEMS.potion.heal, p.maxHp - p.hp);
-      p.hp += heal;
-      BF.Audio.sfx('heal');
-      addPopupAt(b, '+' + heal, 112, 250, '#9ff0c8', 24, 950);
-      setBattleLog('Nara menenggak Ramuan Fajar. Tenaganya pulih ' + heal + ' HP!');
-      updateBattleUI();
-      setTimeout(function () { if (battleObj === b) enemyTurn(b); }, 840);
-    } else if (action === 'doa') {
-      var dc = BF.SKILL_COST.doa;
-      if (p.mp < dc) { setBattleLog('MP tidak cukup untuk berdoa.'); BF.Audio.sfx('error'); return; }
-      b.busy = true; b.enemyActing = false;
-      p.mp -= dc;
-      var healD = Math.min(Math.round(p.maxHp * 0.22), p.maxHp - p.hp);
-      p.hp += healD;
-      b.prayer = true;
-      BF.Audio.sfx('heal');
-      addPopupAt(b, healD > 0 ? '+' + healD : 'REDAM', 112, 250, '#bfe8ff', 24, 950);
-      setBattleLog('Nara berdoa dalam hati. ' + (healD > 0 ? 'Cahaya lentera memulihkan ' + healD + ' HP, ' : '') + 'dan akan meredam serangan berikutnya!');
-      updateBattleUI();
-      setTimeout(function () { if (battleObj === b) enemyTurn(b); }, 840);
-    } else if (action === 'guard') {
-      b.busy = true; b.enemyActing = false;
-      var beforeMp = p.mp;
-      p.mp = Math.min(p.maxMp, p.mp + F.guardMp);
-      var gained = p.mp - beforeMp;
-      b.guard = true;
-      BF.Audio.sfx('guard');
-      addPopupAt(b, gained > 0 ? '+' + gained + ' MP' : 'REDAM', 112, 236, '#9fe2f0', 22, 950);
-      setBattleLog('Nara bertahan dan mengatur napas. Serangan berikutnya akan diredam' + (gained > 0 ? ', MP +' + gained : '') + '!');
-      updateBattleUI();
-      setTimeout(function () { if (battleObj === b) enemyTurn(b); }, 720);
-    } else if (action === 'flee') {
-      if (def.boss) {
-        setBattleLog('Tidak ada jalan mundur dari pertarungan ini! Nara harus menghadapinya.');
-        BF.Audio.sfx('error');
-        return;
-      }
-      b.busy = true; b.enemyActing = false;
-      updateBattleUI();
-      if (Math.random() < F.fleeChance) {
-        setBattleLog('Nara memutar badan dan berlari menjauh dari pertarungan!');
-        BF.Audio.sfx('miss');
-        setTimeout(function () { if (battleObj === b) fleeBattle(b); }, 760);
-      } else {
-        setBattleLog('Nara gagal kabur! Musuh menghadang jalan.');
-        BF.Audio.sfx('error');
-        setTimeout(function () { if (battleObj === b) enemyTurn(b); }, 700);
-      }
-    }
+    if (!b) return;
+    var res = BF.Battle.playerAction(state, b, actionId, Math.random);
+    if (!res || res.silent) return;
+    applyBattlePresentation(res);
+    if (!res.ok) return;
+    updateBattleUI();
+    scheduleBattleNext(b, res.next);
   }
 
-  function enemyTurn(b) {
-    if (battleObj !== b || b.over) return;
-    b.enemyActing = true;
-    b.busy = true;
+  function enemyTurn() {
+    var b = battleObj;
+    if (!b || b.over) return;
+    var line = BF.Battle.prepareEnemyTurn(b);
     updateBattleUI();
-    if (b.pendingLine) {
-      var line = b.pendingLine;
-      b.pendingLine = null;
+    if (line) {
       setBattleLog(line);
-      updateBattleUI();
-      setTimeout(function () { if (battleObj === b && !b.over) doEnemyAttack(b); }, 1000);
+      setTimeout(function () {
+        if (battleObj === b && !b.over) doEnemyAttack(b);
+      }, 1000);
       return;
     }
     doEnemyAttack(b);
   }
 
   function doEnemyAttack(b) {
-    if (battleObj !== b || b.over) return;
-    var p = state.player, e = b.enemy, def = b.def;
-    b.enemyActing = true;
-    updateBattleUI();
-    e.turns++;
-    var isSpecial = !!(def.special && e.turns % def.special.every === 0);
-    var power = isSpecial ? def.special.power : 1;
-    var line = isSpecial ? def.special.line : (def.name + ' menyerang!');
-    var raw = Math.max(1, Math.round(e.atk * power * (0.9 + Math.random() * 0.2) - b.playerDef * 0.55));
-    var reduced = false;
-    if (b.guard) { raw = Math.max(1, Math.round(raw * (1 - F.guardReduce))); reduced = true; }
-    if (b.prayer) { raw = Math.max(1, Math.round(raw * (1 - F.prayerReduce))); reduced = true; }
-    b.guard = false;
-    b.prayer = false;
-    p.hp = Math.max(0, p.hp - raw);
-    var drain = 0;
-    if (isSpecial && def.special.mpDrain) {
-      drain = Math.min(p.mp, def.special.mpDrain);
-      p.mp -= drain;
-    }
-    b.fx.playerFlash = 0.7;
-    b.fx.shake = 0.5;
-    b.fx.enemyShake = 0;
-    BF.Audio.sfx('enemyHit');
-    addPopupAt(b, '-' + raw, 112, 246, '#ff9a84', 26, 950);
-    if (drain > 0) addPopupAt(b, '-' + drain + ' MP', 180, 268, '#8fd8ee', 18, 900);
-    setBattleLog(line + (drain > 0 ? ' MP -' + drain + '.' : '') + (reduced ? ' Serangan berhasil diredam!' : ''));
+    if (battleObj !== b || !b || b.over) return;
+    var res = BF.Battle.enemyAttack(state, b, Math.random);
+    applyBattlePresentation(res);
     updateBattleUI();
     updateHUD();
-    if (p.hp <= 0) {
-      setTimeout(function () { if (battleObj === b) loseBattle(b); }, 820);
+    if (res.playerDefeated) {
+      setTimeout(function () {
+        if (battleObj === b) loseBattle(b);
+      }, 820);
       return;
     }
     setTimeout(function () {
       if (battleObj !== b || b.over) return;
-      b.enemyActing = false;
-      b.busy = false;
-      setBattleLog('Giliranmu. Apa yang akan Nara lakukan?');
+      var prompt = BF.Battle.endEnemyTurn(b);
+      setBattleLog(prompt);
       updateBattleUI();
     }, 900);
   }
 
-  function processLevelUps(p, list) {
-    while (p.lvl < 10 && p.xp >= BF.xpToNext(p.lvl)) {
-      p.lvl++;
-      p.maxHp += 10;
-      p.maxMp += 5;
-      p.atk += 2;
-      p.def += 1;
-      p.hp = p.maxHp;
-      p.mp = p.maxMp;
-      list.push({ lvl: p.lvl });
-    }
-  }
-
   function winBattle(b) {
-    if (battleObj !== b || b.over) return;
-    var def = b.def, p = state.player;
+    if (battleObj !== b || !b || b.over) return;
+    var def = b.def;
     b.over = true;
     b.busy = true;
     b.enemyActing = false;
@@ -1587,38 +1120,30 @@
     BF.Audio.sfx('victory');
     updateBattleUI();
 
-    var info = { xp: def.xp || 0, gold: def.gold || 0, loot: [], levelups: [], final: !!def.finalBoss, boss: !!def.boss, questNote: '' };
-    state.stats.wins++;
-    if (info.gold > 0) { p.gold += info.gold; state.stats.coinsEarned += info.gold; }
-    if (info.xp > 0) { p.xp += info.xp; processLevelUps(p, info.levelups); }
-    var loots = LOOT_TABLE[def.sprite] || [];
-    for (var i = 0; i < loots.length; i++) {
-      if (Math.random() < loots[i].chance) {
-        addItem(loots[i].id, 1);
-        info.loot.push(loots[i].label + ' ×1');
-      }
+    var outcome = BF.Battle.grantVictory(state, b, Math.random);
+    var info = (outcome && outcome.info) || { xp: 0, gold: 0, loot: [], levelups: [], final: false, boss: false, resultNote: '' };
+    if (outcome && outcome.events) {
+      outcome.events.forEach(function (ev) {
+        if (!ev) return;
+        if (ev.type === 'toast') showToast(ev.text, ev.tone);
+        else if (ev.type === 'sfx') BF.Audio.sfx(ev.name);
+      });
     }
-    if (info.final) {
-      state.defeated.raja = true;
-      state.mainQuest = 4;
-      state.completed = true;
-      info.questNote = 'Bintang Fajar kembali bersinar di atas Lembah Fajar.';
-    } else if (def.sprite === 'serigala') {
-      state.defeated.serigala = true;
-      if (state.mainQuest < 2) state.mainQuest = 2;
-      giveKey('embun');
-      info.questNote = 'Akar-akar di jembatan perlahan membuka jalan menuju Kuil Embun.';
+    if (info.levelups.length) {
+      setTimeout(function () {
+        if (battleObj === b) BF.Audio.sfx('levelup');
+      }, 600);
     }
-    if (info.levelups.length) setTimeout(function () { if (battleObj === b) BF.Audio.sfx('levelup'); }, 600);
-    b.rewardInfo = info;
     updateHUD();
     updateBattleUI();
     saveGame(true);
-    setTimeout(function () { if (battleObj === b) showBattleResult(b); }, 1050);
+    setTimeout(function () {
+      if (battleObj === b) showBattleResult(b);
+    }, 1050);
   }
 
   function loseBattle(b) {
-    if (battleObj !== b || b.over) return;
+    if (battleObj !== b || !b || b.over) return;
     b.over = true;
     b.busy = true;
     b.enemyActing = false;
@@ -1628,7 +1153,9 @@
     BF.Audio.sfx('defeat');
     updateBattleUI();
     updateHUD();
-    setTimeout(function () { if (battleObj === b) showBattleResult(b); }, 950);
+    setTimeout(function () {
+      if (battleObj === b) showBattleResult(b);
+    }, 950);
   }
 
   function fleeBattle(b) {
@@ -1637,6 +1164,7 @@
     mode = 'world';
     clearKeys();
     showToast('Nara berhasil kabur dari pertarungan.', 'good');
+    BF.Audio.playTrack(BF.maps[state.map].music);
     updateHUD();
   }
 
@@ -1644,7 +1172,7 @@
     if (battleObj !== b) return;
     b.resultShown = true;
     b.busy = true;
-    var info = b.rewardInfo || { xp: 0, gold: 0, loot: [], levelups: [], final: false, boss: false, questNote: '' };
+    var info = b.rewardInfo || { xp: 0, gold: 0, loot: [], levelups: [], final: false, boss: false, resultNote: '' };
     var defeat = b.outcome === 'defeat';
     resultCard.classList.toggle('defeat', defeat);
     if (defeat) {
@@ -1657,24 +1185,24 @@
       resultContinue.innerHTML = '<span>Bangun di Rumah</span><svg class="icon"><use href="#i-home"/></svg>';
       BF.Audio.sfx('defeat');
     } else {
-      var title = info.final ? 'Cahaya Menang!' : 'Kemenangan!';
-      resultEyebrow.textContent = info.final ? 'KEMENANGAN TERAKHIR' : (info.boss ? 'PENJAGA TERKALAHKAN' : 'PERTARUNGAN SELESAI');
-      resultTitle.textContent = title;
-      if (info.final) resultSubtitle.textContent = 'Kabut kelabu tersibak oleh cahaya keemasan. Raja Bayang larut bersama malam, dan Bintang Fajar kembali berbinar di atas Lembah Fajar.';
-      else if (b.def.sprite === 'serigala') resultSubtitle.textContent = 'Serigala Bayang melarut bersama kabutnya. Jalan menuju Kuil Embun kini terbuka.';
-      else resultSubtitle.textContent = 'Kabut tersibak sedikit demi sedikit. Langkahmu menuju Bintang Fajar semakin dekat.';
+      var victory = b.def.victory || {};
+      var lu = BF.LEVEL_UP;
+      resultEyebrow.textContent = victory.eyebrow || (info.boss ? 'PENJAGA TERKALAHKAN' : 'PERTARUNGAN SELESAI');
+      resultTitle.textContent = victory.title || 'Kemenangan!';
+      resultSubtitle.textContent = victory.subtitle || 'Kabut tersibak sedikit demi sedikit. Langkahmu menuju Bintang Fajar semakin dekat.';
       var html = '';
       if (info.xp > 0) html += '<div class="reward-item"><svg class="icon"><use href="#i-star"/></svg><span><small>EXP</small><br>+' + info.xp + '</span></div>';
       if (info.gold > 0) html += '<div class="reward-item"><svg class="icon"><use href="#i-coin"/></svg><span><small>Koin</small><br>+' + info.gold + '</span></div>';
       resultRewards.innerHTML = html;
-      resultLevelups.innerHTML = info.levelups.map(function (lu) {
-        return '<div class="levelup-card"><b>Naik ke Level ' + lu.lvl + '!</b> Max HP +10 · Max MP +5 · ATK +2 · DEF +1 · Tenaga dipulihkan penuh.</div>';
+      resultLevelups.innerHTML = info.levelups.map(function (entry) {
+        return '<div class="levelup-card"><b>Naik ke Level ' + entry.lvl + '!</b> Max HP +' + lu.maxHp +
+          ' · Max MP +' + lu.maxMp + ' · ATK +' + lu.atk + ' · DEF +' + lu.def + ' · Tenaga dipulihkan penuh.</div>';
       }).join('');
       var lootText = [];
       if (info.loot.length) lootText.push('Jarahan: ' + info.loot.join(', ') + '.');
-      if (info.questNote) lootText.push(info.questNote);
+      if (info.resultNote) lootText.push(info.resultNote);
       updateResultLoot(lootText.join(' '));
-      resultContinue.innerHTML = '<span>' + (info.final ? 'Lihat Akhir Cerita' : 'Lanjutkan') + '</span><svg class="icon"><use href="#i-arrow"/></svg>';
+      resultContinue.innerHTML = '<span>' + (victory.continueLabel || 'Lanjutkan') + '</span><svg class="icon"><use href="#i-arrow"/></svg>';
     }
     battleResult.classList.remove('hidden');
   }
@@ -1710,39 +1238,48 @@
       return;
     }
     var info = b.rewardInfo || {};
+    var def = b.def;
+    var victory = def.victory || {};
+    var afterContinue = def.afterContinue || [];
+    var isEnding = !!victory.ending || !!info.final;
     closeBattle();
     mode = 'world';
     clearKeys();
-    if (info.final) {
+    if (isEnding) {
       showEnding();
-    } else {
-      BF.Audio.playTrack(BF.maps[state.map].music);
-      updateHUD();
-      if (info.loot && info.loot.length) showToast('Jarahan: ' + info.loot.join(', ') + '.', 'good');
-      if (b.def && b.def.sprite === 'serigala') {
-        showToast('Jalan menuju Kuil Embun kini terbuka!', 'good');
-        setTimeout(function () { if (state && mode === 'world') showToast('Tugas utama diperbarui: masuk ke Kuil Embun dan nyalakan dua Percikan Fajar.', 'good'); }, 1300);
+      return;
+    }
+    BF.Audio.playTrack(BF.maps[state.map].music);
+    updateHUD();
+    if (info.loot && info.loot.length) showToast('Jarahan: ' + info.loot.join(', ') + '.', 'good');
+    if (afterContinue.length) {
+      var events = BF.Effects.apply(state, afterContinue);
+      var followUps = showStoryEvents(events);
+      if (followUps.length) {
+        dialogueQueue = dialogueQueue.concat(followUps);
+        startNextQueuedDialogue();
       }
+      updateHUD();
+      saveGame(true);
     }
   }
 
   function respawnPlayer(b) {
     var p = state.player;
-    var lost = Math.floor(p.gold * 0.1);
+    var lost = Math.floor(p.gold * Config.RESPAWN.goldLossRatio);
     p.gold -= lost;
     p.hp = p.maxHp;
     p.mp = p.maxMp;
     closeBattle();
     mode = 'world';
     clearKeys();
-    state.map = 'village';
-    state.px = 5.5 * T;
-    state.py = 5.98 * T;
-    state.dir = 0;
+    state.map = BF.PROGRESS.map;
+    state.px = BF.PROGRESS.spawn.px;
+    state.py = BF.PROGRESS.spawn.py;
+    state.dir = BF.PROGRESS.spawn.dir;
     screenFade.classList.add('active');
     transitioning = true;
-    clearKeys();
-    BF.Audio.playTrack(BF.maps.village.music);
+    BF.Audio.playTrack(BF.maps[state.map].music);
     updateHUD();
     saveGame(true);
     setTimeout(function () {
@@ -1792,13 +1329,9 @@
     if (tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return true;
     var ch = map.grid[ty][tx];
     if (ch === 'T' || ch === 'w' || ch === '#') return true;
-    if (ch === 'x') return !BF.isBarrierOpen(map.id, state);
+    if (ch === 'x') return !BF.isBarrierOpen(map.id, state, tx, ty);
     if (map._solidExtra && map._solidExtra.has(tx + ',' + ty)) return true;
     return false;
-  }
-
-  function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
-    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
   }
 
   function canStand(x, y) {
@@ -1814,39 +1347,39 @@
     var houses = map.houses || [];
     for (var h = 0; h < houses.length; h++) {
       var hs = houses[h];
-      if (rectsOverlap(bx, by, bw, bh, hs.x * T + 3, hs.y * T + 5, hs.w * T - 6, hs.h * T + 4)) return false;
+      if (U.rectsOverlap(bx, by, bw, bh, hs.x * T + 3, hs.y * T + 5, hs.w * T - 6, hs.h * T + 4)) return false;
     }
     var npcs = BF.NPCS;
     var ids = Object.keys(npcs);
     for (var n = 0; n < ids.length; n++) {
       var npc = npcs[ids[n]];
       if (npc.map !== state.map) continue;
-      if (rectsOverlap(bx, by, bw, bh, npc.x - 15, npc.y - 8, 30, 14)) return false;
+      if (U.rectsOverlap(bx, by, bw, bh, npc.x - 15, npc.y - 8, 30, 14)) return false;
     }
     var objs = map.objects || [];
     for (var o = 0; o < objs.length; o++) {
       var ob = objs[o];
-      if (ob.type === 'crate' || ob.type === 'barrel') {
-        if (rectsOverlap(bx, by, bw, bh, ob.x * T - 10, ob.y * T - 18, 20, 19)) return false;
+      if (ob.solid) {
+        if (U.rectsOverlap(bx, by, bw, bh, ob.x * T + ob.solid.x, ob.y * T + ob.solid.y, ob.solid.w, ob.solid.h)) return false;
       }
     }
     return true;
   }
 
-  function inRect(px, py, r) { return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h; }
+  function inRect(px, py, r) { return U.inRect(px, py, r); }
 
   function canEncounterHere(map) {
     var px = state.px, py = state.py;
+    var safeRadius = Config.ENCOUNTER.exitSafeRadius;
     for (var i = 0; i < map.exits.length; i++) {
       var ex = map.exits[i];
       var cx = ex.x + ex.w / 2, cy = ex.y + ex.h / 2;
-      if (Math.hypot(px - cx, py - cy) < 130) return false;
+      if (Math.hypot(px - cx, py - cy) < safeRadius) return false;
     }
     if (map.bossTrigger) {
       var bt = map.bossTrigger;
-      if (state.mainQuest === 0) return false;
-      var bossAlive = (bt.type === 'serigala' && !state.defeated.serigala) || (bt.type === 'raja' && !state.defeated.raja);
-      if (bossAlive && inRect(px, py, { x: bt.x - 24, y: bt.y - 24, w: bt.w + 48, h: bt.h + 48 })) return false;
+      if (BF.Rules.test(bt.when, state) &&
+          inRect(px, py, { x: bt.x - 24, y: bt.y - 24, w: bt.w + 48, h: bt.h + 48 })) return false;
     }
     return true;
   }
@@ -1866,20 +1399,10 @@
     var map = BF.maps[state.map];
     var bt = map.bossTrigger;
     if (!bt) return false;
-    if (state.mainQuest === 0) return false;
-    if (bt.type === 'serigala') {
-      if (state.defeated.serigala || state.mainQuest !== 1) return false;
-      if (!inRect(state.px, state.py, bt)) return false;
-      startBattle('serigala', { boss: true });
-      return true;
-    }
-    if (bt.type === 'raja') {
-      if (state.defeated.raja || state.mainQuest < 2 || state.litPillars < 2) return false;
-      if (!inRect(state.px, state.py, bt)) return false;
-      startBattle('raja', { boss: true });
-      return true;
-    }
-    return false;
+    if (!BF.Rules.test(bt.when, state)) return false;
+    if (!inRect(state.px, state.py, bt)) return false;
+    startBattle(bt.type, { boss: true });
+    return true;
   }
 
   function changeMap(to, spawn) {
@@ -1964,12 +1487,13 @@
     }
 
     // pertemuan acak
-    if (moved > 0 && map.encounters && state.mainQuest >= 1 && !transitioning && encounterGrace <= 0) {
+    var enc = Config.ENCOUNTER;
+    if (moved > 0 && map.encounters && BF.Quests.getStage(state, 'main') >= 1 && !transitioning && encounterGrace <= 0) {
       encounterMeter += moved;
-      while (encounterMeter >= 26) {
-        encounterMeter -= 26;
-        distanceSinceBattle += 26;
-        if (distanceSinceBattle >= 150 && Math.random() < map.encounterRate * 0.72 && canEncounterHere(map)) {
+      while (encounterMeter >= enc.step) {
+        encounterMeter -= enc.step;
+        distanceSinceBattle += enc.step;
+        if (distanceSinceBattle >= enc.minDistance && Math.random() < map.encounterRate * enc.chanceMultiplier && canEncounterHere(map)) {
           startRandomBattle(map);
           return;
         }
@@ -1990,52 +1514,19 @@
       nearestTarget = null;
       if (!promptEl.classList.contains('hidden')) promptEl.classList.add('hidden');
     }
-    updateHUD();
+    updateHudLocation();
   }
 
   function buildWorldInfo() {
-    var marks = {};
-    var guide = null;
-    var guideTarget = null;
-    var npcs = BF.NPCS;
-    if (state.mainQuest === 0) {
-      guideTarget = 'arsa';
-      guide = { map: 'village', x: npcs.arsa.x, y: npcs.arsa.y - 50 };
-    } else if (state.mainQuest === 1) {
-      guide = { map: 'forest', x: 21.8 * T, y: 10.4 * T };
-    } else if (state.mainQuest === 2) {
-      if (state.litPillars < 2) {
-        var target = !state.flags.brazier1 ? findObj('temple', 'id', 'brazier1') : findObj('temple', 'id', 'brazier2');
-        if (target) guide = { map: 'temple', x: target.x * T, y: target.y * T - 52 };
-      } else {
-        guide = { map: 'temple', x: 13 * T, y: 4.55 * T };
-      }
-    }
-    if (state.sideQuest === 0 || state.sideQuest === 2) marks.laras = 'quest';
-    else if (state.sideQuest === 1) marks.laras = 'talk';
-    if (state.mainQuest === 1) marks.jaya = 'talk';
-
-    if (!guide) {
-      if (state.sideQuest === 1) {
-        var fl = findObj('forest', 'type', 'moonflower');
-        if (fl) guide = { map: 'forest', x: fl.x * T, y: fl.y * T - 38 };
-      } else if (state.sideQuest === 2) {
-        guideTarget = 'laras';
-        guide = { map: 'village', x: npcs.laras.x, y: npcs.laras.y - 50 };
-      } else if (state.sideQuest === 0 && state.mainQuest >= 4) {
-        guideTarget = 'laras';
-        guide = { map: 'village', x: npcs.laras.x, y: npcs.laras.y - 50 };
-      }
-    }
-    if (guideTarget) delete marks[guideTarget];
+    var guidance = BF.Story.getGuidance(state);
     return {
       flags: state.flags,
       hasFlower: !!state.flags.moonflowerPicked,
-      guide: guide,
-      npcMarks: marks,
+      guide: guidance.guide,
+      npcMarks: guidance.marks,
       walking: playerWalking,
       animTime: walkTime,
-      lamp: hasKey('lamp')
+      lamp: BF.Inventory.hasKey(state, 'lamp')
     };
   }
 
@@ -2095,10 +1586,9 @@
         return;
       }
       if (code === 'Space' || code === 'Enter') { e.preventDefault(); return; }
-      var map = { Digit1: 'attack', Digit2: 'sinar', Digit3: 'item', Digit4: 'doa', Digit5: 'guard', Digit6: 'flee', Numpad1: 'attack', Numpad2: 'sinar', Numpad3: 'item', Numpad4: 'doa', Numpad5: 'guard', Numpad6: 'flee' };
-      if (map[code]) {
+      if (battleKeyActions[code]) {
         e.preventDefault();
-        if (!e.repeat) battleAction(map[code]);
+        if (!e.repeat) battleAction(battleKeyActions[code]);
       }
       return;
     }
@@ -2182,13 +1672,15 @@
     if (state) {
       if (mode === 'world') updateWorld(dt);
       if (mode === 'dialogue') updateDialogueTyping(dt);
-      if (!worldScreen.classList.contains('hidden')) {
+      if (!worldScreen.classList.contains('hidden') && (mode === 'world' || mode === 'dialogue')) {
         BF.Scenes.drawWorld(worldCtx, state, now / 1000, buildWorldInfo());
       }
     }
     if (battleObj) {
       updateBattleFx(dt);
-      if (!battleOverlay.classList.contains('hidden')) BF.Scenes.drawBattle(battleCtx, battleObj, now / 1000);
+      if (!battleOverlay.classList.contains('hidden') && !battleObj.resultShown) {
+        BF.Scenes.drawBattle(battleCtx, battleObj, now / 1000);
+      }
     }
   }
 
@@ -2292,7 +1784,7 @@
     // simpan saat halaman ditutup
     window.addEventListener('pagehide', function () {
       if (state && mode !== 'intro' && mode !== 'title') {
-        try { state.savedAt = Date.now(); localStorage.setItem(BF.SAVE_KEY, JSON.stringify(state)); } catch (err) { /* abaikan */ }
+        BF.State.write(state);
       }
     });
   }
@@ -2301,11 +1793,16 @@
      INISIALISASI
      ========================================================= */
   function init() {
-    prepareMaps();
+    BF.World.prepare();
+    if (BF.Scenes && BF.Scenes.clearCache) BF.Scenes.clearCache();
+    if (BF.Render && BF.Render.init) BF.Render.init();
     try { BF.Audio.muted = localStorage.getItem(BF.MUTE_KEY) === '1'; } catch (e) { BF.Audio.muted = false; }
     updateSoundIcon();
     BF.Audio.playTrack('title');
     refreshTitle();
+    renderBattleCommands();
+    buildBattleKeyMap();
+    if (BF.Validation) BF.Validation.run();
     bindInput();
     bindUI();
     // gambar HUD sekali agar siap
@@ -2315,7 +1812,8 @@
       state: function () { return state; },
       mode: function () { return mode; },
       target: function () { return nearestTarget; },
-      battle: function () { return battleObj; }
+      battle: function () { return battleObj; },
+      refreshHud: function () { updateHUD(); }
     };
     requestAnimationFrame(frame);
   }

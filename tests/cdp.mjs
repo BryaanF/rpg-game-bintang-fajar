@@ -55,6 +55,10 @@ export async function connect(port = 9223) {
       await api.send('Page.enable');
       await api.send('Runtime.enable');
       await api.send('Log.enable');
+      // Matikan cache HTTP agar perubahan file lokal (mis. js/game.js hasil refactor)
+      // tidak tertutup versi lama yang tersimpan di cache Chrome selama pengujian.
+      await api.send('Network.enable');
+      await api.send('Network.setCacheDisabled', { cacheDisabled: true });
     },
     async eval(expression) {
       const r = await api.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });

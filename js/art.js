@@ -115,7 +115,9 @@
 
   function drawMatrix(ctx, rows, palette, left, top, scale, flipX) {
     var cols = 0;
-    rows.forEach(function (r) { cols = Math.max(cols, r.length); });
+    for (var ri = 0; ri < rows.length; ri++) {
+      if (rows[ri].length > cols) cols = rows[ri].length;
+    }
     for (var r = 0; r < rows.length; r++) {
       var row = rows[r];
       for (var c = 0; c < row.length; c++) {
@@ -687,11 +689,57 @@
     R(ctx, '#3b315f', -9, -45, 18, 1);
   }
 
+  /* ---------------------------------------------------------
+     REGISTRY MUSUH
+     Menambah monster:
+       1. Tambahkan data musuh di data game (BF.ENEMIES dan, bila
+          perlu, BF.BATTLE_BG untuk latar arena; lihat js/data/enemies.js
+          atau modul js/data/*.js).
+       2. Tulis fungsi gambar(ctx, time, opts) dalam koordinat
+          sprite (contoh: drawSemak di atas), lalu daftarkan di
+          ENEMY_DRAW di bawah ATAU dari berkas lain dengan
+          BF.Render.registerEnemy('nama', fungsi).
+       3. Tambahkan { w, h, scale } di BF.Art.ENEMY_METRICS agar
+          potret dan bayangan arena proporsional.
+     Sprite tanpa handler tidak melempar error: gambar dilewati dan
+     console.warn dipanggil sekali per sprite.
+     --------------------------------------------------------- */
   var ENEMY_DRAW = { semak: drawSemak, kunang: drawKunang, serigala: drawSerigala, penjaga: drawPenjaga, raja: drawRaja };
+  (function registerEnemies() {
+    var r = BF.Render;
+    if (!r || !r.registerEnemy) return;
+    Object.keys(ENEMY_DRAW).forEach(function (sprite) {
+      r.registerEnemy(sprite, ENEMY_DRAW[sprite]);
+    });
+  })();
+
+  var artWarned = Object.create(null);
+  function enemyDrawFn(sprite) {
+    var r = BF.Render;
+    if (r && r.getEnemy) {
+      var registered = r.getEnemy(sprite);
+      if (registered) return registered;
+    }
+    return ENEMY_DRAW[sprite] || null;
+  }
+  function warnSpriteOnce(sprite) {
+    var message = 'Sprite musuh "' + sprite + '" tidak dikenal; gambar dilewati. Tambahkan ke ENEMY_DRAW di js/art.js atau daftarkan lewat BF.Render.registerEnemy(nama, fungsi).';
+    var r = BF.Render;
+    if (r && r.warnOnce) {
+      r.warnOnce('art:enemy:' + sprite, message);
+      return;
+    }
+    if (artWarned[sprite]) return;
+    artWarned[sprite] = true;
+    if (typeof console !== 'undefined' && console.warn) console.warn('[Bintang Fajar] ' + message);
+  }
 
   Art.drawEnemy = function (ctx, sprite, cx, baseY, scale, time, opts) {
-    var fn = ENEMY_DRAW[sprite];
-    if (!fn) return;
+    var fn = enemyDrawFn(sprite);
+    if (!fn) {
+      warnSpriteOnce(sprite);
+      return;
+    }
     opts = opts || {};
     var bob = opts.bob === false ? 0 : Math.sin(time * 2.2 + (sprite.length * 1.7)) * 1.1;
     ctx.save();
@@ -788,6 +836,11 @@
 
   Art.drawPortrait = function (canvas, key) {
     if (!canvas) return;
+    // Portrait dialog boleh memakai backing lebih tinggi (PORTRAIT_SCALE);
+    // ukuran tampilan tetap diatur CSS. Portrait lain (HUD/avatar) tidak
+    // diubah karena komposisinya diatur game.js dengan skala tetap.
+    var render = BF.Render;
+    if (render && render.ensure && canvas.id === 'dialogue-portrait') render.ensure(canvas, 'portrait');
     var ctx = canvas.getContext('2d');
     var W = canvas.width, H = canvas.height;
     ctx.clearRect(0, 0, W, H);
@@ -836,6 +889,10 @@
 
   /* =========================================================
      ILUSTRASI LAYAR JUDUL (320 x 180 logika, diperbesar 4x)
+     Backing default 1280x720. Bila BF.Config.TITLE_SCALE = 2,
+     BF.Render mengubah backing menjadi 2560x1440 dan fungsi ini
+     menggambar ulang seluruh adegan 320x180 pada skala 8x; tata
+     letak CSS (object-fit: cover) tidak berubah.
      ========================================================= */
   var TITLE_STARS = [];
   for (var si = 0; si < 84; si++) {
@@ -1058,6 +1115,8 @@
 
   Art.drawTitle = function (canvas, time) {
     if (!canvas) return;
+    var render = BF.Render;
+    if (render && render.ensure) render.ensure(canvas, 'title');
     var ctx = canvas.getContext('2d');
     drawTitle(ctx, time);
   };
